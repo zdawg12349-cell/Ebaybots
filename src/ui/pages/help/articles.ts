@@ -1,0 +1,1128 @@
+import { FVF_RATE, SELLING_LIMITS, ACHIEVEMENTS } from '../../../economy/economy';
+import { AUTH_THRESHOLD, TEST_CARD } from '../../../checkout/checkout';
+import { MAX_OFFER_ROUNDS } from '../../../sim/actions';
+import { bidIncrement } from '../../../pricing/market';
+import { AUCTION_DURATIONS, BIN_DURATION_DAYS } from '../../../sell/sell';
+import { CONDITIONS, CONDITION_HELP, CONDITION_LABEL } from '../../../catalog/types';
+import { CASE_REASON_LABEL } from '../../../store/types';
+import { START_WALLET } from '../../../store/game';
+import { BOT_COUNT, PERSONALITY_LABEL } from '../../../bots/botGen';
+import { SHORTCUTS } from '../../components/ShortcutsLayer';
+import { money } from '../../format';
+
+/*
+ * Help Center content. Every number that the game itself uses (fees, limits, increments,
+ * thresholds, durations) is pulled from the same constants the simulation runs on, so the
+ * articles can never drift out of sync with the rules.
+ *
+ * Inline markup in strings: **bold**, `code`, and [link text](/internal/path).
+ */
+
+export type Block =
+  | { p: string }
+  | { ul: string[] }
+  | { ol: string[] }
+  | { table: { head: string[]; rows: string[][]; caption?: string } }
+  | { note: string; tone?: 'info' | 'warn' | 'good' }
+  | { keys: [string, string][] };
+
+export interface HelpSection {
+  h: string;
+  blocks: Block[];
+}
+
+export type HelpGroup = 'Buying' | 'Delivery' | 'Protection' | 'Selling' | 'Account' | 'About';
+
+export interface HelpArticle {
+  id: string;
+  title: string;
+  group: HelpGroup;
+  icon: string;
+  summary: string;
+  keywords: string[];
+  sections: HelpSection[];
+  related: string[];
+}
+
+export const GROUPS: { id: HelpGroup; label: string; blurb: string }[] = [
+  { id: 'Buying', label: 'Buying', blurb: 'Search, bid, make offers and check out' },
+  { id: 'Delivery', label: 'Shipping & unboxing', blurb: 'Tracking, delivery and opening your packages' },
+  { id: 'Protection', label: 'Returns & protection', blurb: 'Returns, the Guarantee, authenticity and scams' },
+  { id: 'Selling', label: 'Selling', blurb: 'Listing, fees, shipping your sales and seller levels' },
+  { id: 'Account', label: 'Your account', blurb: 'Wallet, BotBucks, settings, privacy and BotCheck' },
+  { id: 'About', label: 'About BotBay', blurb: 'How the simulation works, shortcuts and accessibility' },
+];
+
+const pct = (r: number) => `${Math.round(r * 100)}%`;
+const FVF = pct(FVF_RATE);
+
+function incrementRows(): string[][] {
+  const edges = [0, 1, 5, 25, 100, 250, 500, 1000, 2500, 5000];
+  return edges.map((lo, i) => {
+    const hi = edges[i + 1];
+    const range = hi === undefined ? `${money(lo)} and up` : `${money(lo)} – ${money(hi - 0.01)}`;
+    return [range, money(bidIncrement(lo))];
+  });
+}
+
+function durationLabel(min: number): string {
+  if (min >= 1440) return `${min / 1440} day`;
+  if (min >= 60) return `${min / 60} hour${min >= 120 ? 's' : ''}`;
+  return `${min} min`;
+}
+
+const AUCTION_LIST = AUCTION_DURATIONS.map(durationLabel).join(', ');
+
+const LEVEL_ROWS: string[][] = [
+  ['New seller', 'Fewer than 3 completed sales', `${SELLING_LIMITS.new.items} listings · ${money(SELLING_LIMITS.new.amount, { cents: false })}`],
+  ['Above standard', '3+ completed sales, defects and negatives under control', `${SELLING_LIMITS.above.items} listings · ${money(SELLING_LIMITS.above.amount, { cents: false })}`],
+  ['Top Rated', '10+ completed sales, $1,000+ in sales, defect rate 5% or less, no negative feedback', `${SELLING_LIMITS.top.items} listings · ${money(SELLING_LIMITS.top.amount, { cents: false })}`],
+  ['Below standard', 'Defect rate over 25% or more than 15% negative feedback', `${SELLING_LIMITS.below.items} listings · ${money(SELLING_LIMITS.below.amount, { cents: false })}`],
+];
+
+const feeExample = (() => {
+  const price = 100;
+  const ship = 10;
+  const promo = 4;
+  const fvf = (price + ship) * FVF_RATE;
+  const ad = price * (promo / 100);
+  return { price, ship, promo, fvf, ad, net: price + ship - fvf - ad };
+})();
+
+export const ARTICLES: HelpArticle[] = [
+  /* ─────────────── Buying ─────────────── */
+  {
+    id: 'buying',
+    title: 'Buying on BotBay',
+    group: 'Buying',
+    icon: 'ShoppingBag',
+    summary: 'Find items, compare listings, buy instantly or haggle, and keep track of everything you’re interested in.',
+    keywords: ['buy', 'purchase', 'search', 'filter', 'watchlist', 'cart', 'buy it now', 'saved search', 'sold', 'price history', 'compare', 'seller', 'feedback'],
+    sections: [
+      {
+        h: 'Finding things',
+        blocks: [
+          {
+            p: 'Use the search bar at the top of every page, or browse by category from the home page. Results can be narrowed with filters for **condition**, **price**, **buying format** (auction, Buy It Now, accepts offers), **free or fast shipping**, **returns accepted**, **Top Rated sellers**, **Authenticity Guarantee**, **item location** and item specifics like brand, size or storage.',
+          },
+          { p: 'Turn on **Sold items** to see what things actually sold for recently. It’s the single best way to tell whether a price is fair.' },
+          { p: 'Every listing page shows a **price history chart** of recent sales for that exact product, so you can spot listings priced far above or (suspiciously) far below the market.' },
+        ],
+      },
+      {
+        h: 'Ways to buy',
+        blocks: [
+          {
+            ul: [
+              '**Buy It Now:** pay the listed price. Add several items to your [cart](/cart) and check out once.',
+              '**Make Offer:** on listings marked “or Best Offer”, propose a lower price. See [Making offers](/help/offers).',
+              '**Auctions:** bid against bots until the timer runs out. See [Bidding & auctions](/help/bidding).',
+            ],
+          },
+          {
+            note: 'Popular items can sell to a bot while they sit in your cart. Items in your cart aren’t reserved until you check out (accepted offers and auction wins are locked at your price).',
+            tone: 'info',
+          },
+        ],
+      },
+      {
+        h: 'Before you buy: read the listing',
+        blocks: [
+          {
+            ul: [
+              '**Condition** and the seller’s description. Compare the photos with the condition. See [Item conditions](/help/conditions).',
+              '**Photos:** real photos of the actual unit beat a single stock photo.',
+              '**Seller:** feedback score, positive percentage, how long they’ve been a member, and Top Rated status.',
+              '**Returns:** whether the seller accepts 30-day returns for any reason.',
+              '**Shipping** cost and where it ships from. Distance affects delivery time.',
+            ],
+          },
+          { p: 'Not sure about something? Use **Ask a question** on the listing. Sellers reply in your [messages](/my/messages), often within a minute or two.' },
+        ],
+      },
+      {
+        h: 'Keeping track',
+        blocks: [
+          {
+            ul: [
+              '**Watchlist:** tap the heart on any listing. You’ll be told when a watched auction is ending or a seller sends watchers an offer.',
+              '**Saved searches:** save any search with its filters and get notified when new matching listings appear.',
+              '**Saved sellers:** follow sellers you like from their profile.',
+              '**Recently viewed:** everything you’ve looked at, in [My BotBay](/my/recent).',
+            ],
+          },
+        ],
+      },
+    ],
+    related: ['bidding', 'offers', 'checkout', 'conditions', 'safety'],
+  },
+  {
+    id: 'bidding',
+    title: 'Bidding & auctions',
+    group: 'Buying',
+    icon: 'Gavel',
+    summary: 'How automatic (proxy) bidding works, bid increments, sniping, reserves and what happens when you win.',
+    keywords: ['bid', 'auction', 'proxy', 'automatic bidding', 'increment', 'snipe', 'sniper', 'outbid', 'reserve', 'max bid', 'winning', 'won'],
+    sections: [
+      {
+        h: 'Automatic bidding (proxy bids)',
+        blocks: [
+          {
+            p: 'When you bid, enter the **most you’re willing to pay**. BotBay bids on your behalf, only as much as needed to keep you in the lead, up to your maximum. Other bidders never see your maximum.',
+          },
+          {
+            ol: [
+              'A bot leads at $40 with a hidden maximum of $45. You enter a maximum of $75.',
+              'You take the lead at $46: their maximum plus one increment.',
+              'Another bot bids $50. BotBay automatically raises your bid to $51.',
+              'A bot bids $80. That beats your $75 maximum, so the price goes to $76, you’re outbid, and you get a notification.',
+            ],
+          },
+          { p: 'If two bidders enter the same maximum, the one who bid first wins.' },
+        ],
+      },
+      {
+        h: 'Bid increments',
+        blocks: [
+          { p: 'Each new bid has to beat the current price by at least one increment:' },
+          { table: { head: ['Current price', 'Increment'], rows: incrementRows(), caption: 'Minimum bid increments' } },
+        ],
+      },
+      {
+        h: 'Snipers and the final seconds',
+        blocks: [
+          {
+            p: 'Some bots (mostly collectors and flippers) **snipe**: they wait and bid in the last moments of an auction. Auctions end exactly on time. There’s no extension. Your best defence is to enter your true maximum early. If you snipe and win in the final 10 seconds yourself, you unlock the **Last-Second Hero** achievement.',
+          },
+        ],
+      },
+      {
+        h: 'Reserve prices',
+        blocks: [
+          {
+            p: 'Some auctions have a hidden **reserve**: the lowest price the seller will accept. The listing shows “Reserve not met” until bidding reaches it. If an auction ends below its reserve, nobody wins.',
+          },
+        ],
+      },
+      {
+        h: 'When you win',
+        blocks: [
+          {
+            p: 'Winning auctions land in your [cart](/cart) locked at your winning price. Check out to pay. Auctions on BotBay last anywhere from 3 minutes to 3 days of game time, and lots of them end while you play.',
+          },
+          { note: 'A bid is a promise to buy. You can’t retract bids in BotBay, so bid only what you’re happy to pay.', tone: 'warn' },
+        ],
+      },
+    ],
+    related: ['buying', 'offers', 'checkout'],
+  },
+  {
+    id: 'offers',
+    title: 'Making offers',
+    group: 'Buying',
+    icon: 'HandCoins',
+    summary: 'How Best Offer works: how many offers you can make, counteroffers and what bots tend to accept.',
+    keywords: ['offer', 'best offer', 'counter', 'counteroffer', 'haggle', 'negotiate', 'lowball', 'decline', 'accept'],
+    sections: [
+      {
+        h: 'How Best Offer works',
+        blocks: [
+          {
+            p: `On Buy It Now listings marked **or Best Offer**, choose **Make Offer**, enter an amount below the asking price and add an optional message. You can make up to **${MAX_OFFER_ROUNDS} offers** per listing, and only one can be pending at a time.`,
+          },
+          {
+            p: 'The seller can **accept**, **decline** or **counter**. Many sellers set automatic rules: offers above a certain amount are accepted instantly, and offers below another are declined straight away.',
+          },
+          { p: 'Accepted offers go into your cart locked at the offer price. Accept a counteroffer from [Bids & offers](/my/bids).' },
+        ],
+      },
+      {
+        h: 'Tips',
+        blocks: [
+          {
+            ul: [
+              'Check **Sold items** first and anchor your offer to what the item really sells for.',
+              'Offers around 10–20% under the asking price succeed far more often than lowballs.',
+              'Honest and premium sellers rarely budge much. Impatient sellers and listings that have been up for a while are more flexible.',
+              'A polite message helps a little. Some bots really do read them.',
+            ],
+          },
+        ],
+      },
+    ],
+    related: ['buying', 'bidding'],
+  },
+  {
+    id: 'checkout',
+    title: 'Checkout & payment (simulated)',
+    group: 'Buying',
+    icon: 'CreditCard',
+    summary: 'BotBay’s checkout is a fake that never charges anything. Use the test card, and never enter real details.',
+    keywords: ['checkout', 'pay', 'payment', 'card', 'credit card', 'test card', '4242', 'autofill', 'save details', 'code', 'verification', 'email', 'cvv', 'luhn', 'fake'],
+    sections: [
+      {
+        h: 'It’s a simulation',
+        blocks: [
+          { note: '⚠️ SIMULATION. This is a fake checkout. Do NOT enter real personal or card information. Nothing is charged or sent anywhere.', tone: 'warn' },
+          { p: 'Purchases are paid from your simulated BotBay balance. The card form exists so the checkout feels real. Its details are only checked for format, inside your browser.' },
+        ],
+      },
+      {
+        h: 'Filling in the form',
+        blocks: [
+          {
+            ul: [
+              `Use the test card **${TEST_CARD}**, any future expiry date (MM/YY) and any 3-digit security code.`,
+              'Other made-up numbers work too if they pass the standard Luhn checksum. The form checks the format just like a real store would.',
+              'Use a pretend name and address. A made-up email is fine.',
+            ],
+          },
+        ],
+      },
+      {
+        h: 'Save details & Autofill',
+        blocks: [
+          { p: 'After your first order you can save your details. Next time, press **Autofill** to fill the form in one click.' },
+          {
+            p: 'Only the address, cardholder name, card brand, **last 4 digits** and expiry are saved. The full card number and security code are **never** stored. Remove saved details any time in [Settings › Privacy](/my/settings).',
+          },
+        ],
+      },
+      {
+        h: 'The 5-digit code',
+        blocks: [
+          {
+            p: 'The first time you use an email address, checkout asks for a 5-digit verification code, like a real store’s fraud check. No email is ever sent: **any 5 digits** work. The address is then remembered as verified.',
+          },
+        ],
+      },
+      {
+        h: 'BotBucks',
+        blocks: [{ p: 'Every order earns **2% back in BotBucks**. Tick **Use BotBucks** at checkout to spend them. See [Wallet & BotBucks](/help/account).' }],
+      },
+    ],
+    related: ['privacy', 'account', 'shipping'],
+  },
+  {
+    id: 'conditions',
+    title: 'Item conditions explained',
+    group: 'Buying',
+    icon: 'Tags',
+    summary: 'What each condition grade means, and what to expect when the box arrives.',
+    keywords: ['condition', 'new', 'used', 'like new', 'fair', 'parts', 'not working', 'new in box', 'open box', 'refurbished', 'grade'],
+    sections: [
+      {
+        h: 'Condition grades',
+        blocks: [{ table: { head: ['Condition', 'What it means'], rows: CONDITIONS.map((c) => [CONDITION_LABEL[c], CONDITION_HELP[c]]), caption: 'Condition grades on BotBay' } }],
+      },
+      {
+        h: 'Listed condition vs. what you get',
+        blocks: [
+          { p: 'Sellers choose the condition themselves. Most are accurate, some are optimistic, and a few are outright lies. The truth is revealed when you **unbox** the item.' },
+          { p: 'If an item arrives in worse condition than listed, or with undisclosed missing parts, it’s covered by the [BotBay Guarantee](/help/guarantee).' },
+          { note: '“Not working / For parts only” items are sold as-is. You can’t claim that a parts item doesn’t work.', tone: 'info' },
+        ],
+      },
+    ],
+    related: ['buying', 'guarantee', 'unboxing'],
+  },
+
+  /* ─────────────── Delivery ─────────────── */
+  {
+    id: 'shipping',
+    title: 'Shipping & tracking',
+    group: 'Delivery',
+    icon: 'Truck',
+    summary: 'Packages arrive in real minutes. Follow every scan on a live map.',
+    keywords: ['shipping', 'delivery', 'tracking', 'track', 'carrier', 'botpost', 'arrive', 'late', 'map', 'how long', 'minutes', 'eta'],
+    sections: [
+      {
+        h: 'How long shipping takes',
+        blocks: [
+          {
+            p: 'At the normal 1× game speed, orders arrive in **2 to 15 real minutes**. The time depends on the seller’s handling time, the distance, and the size of the package. Items routed through authentication take about two minutes longer.',
+          },
+          { p: 'Want things faster? Raise the game speed in [Settings › Simulation clock](/my/settings). Shipping, auctions and bot activity all speed up together.' },
+        ],
+      },
+      {
+        h: 'Tracking',
+        blocks: [
+          { p: 'Open any order from [Purchases](/my/purchases) to see its tracking number, carrier, every scan event and an **animated map** of the route from the seller’s city to yours.' },
+          {
+            ul: [
+              '**Label created / shipped:** the seller handed it to the carrier.',
+              '**In transit:** moving through the network.',
+              '**At authentication center:** only for eligible items. See [Authenticity Guarantee](/auth-center).',
+              '**Out for delivery:** almost there.',
+              '**Delivered:** “📦 Your package has arrived! Unbox it now.”',
+            ],
+          },
+          { p: 'You’ll get a notification at each step. Closed the tab? Time keeps passing. When you come back, BotBay catches up on everything that happened while you were away.' },
+        ],
+      },
+    ],
+    related: ['unboxing', 'checkout', 'authenticity'],
+  },
+  {
+    id: 'unboxing',
+    title: 'Unboxing your packages',
+    group: 'Delivery',
+    icon: 'PackageOpen',
+    summary: 'Open deliveries in 3D, inspect what you really got, then keep, return or resell.',
+    keywords: ['unbox', 'unboxing', 'open', 'package', 'box', '3d', 'inspect', 'flashlight', 'skip', 'mute', 'turntable', 'keep', 'resell'],
+    sections: [
+      {
+        h: 'Opening a package',
+        blocks: [
+          {
+            p: 'When a package is delivered, open it from the notification or from [Purchases](/my/purchases). Click the package (or press Space) to move through each step: cutting the tape, opening the flaps, digging through the filler, lifting the item out, and tearing off the shrink film on new items.',
+          },
+          {
+            p: 'Box size, packing material and presentation depend on the item and the seller. A premium seller ships a sealed retail box in fresh packaging. A sketchy one might reuse a crushed box with a little newspaper inside.',
+          },
+        ],
+      },
+      {
+        h: 'Inspecting',
+        blocks: [
+          {
+            p: 'Once the item is out, it sits on a turntable. Drag to rotate, scroll or use the zoom buttons, and switch on the **flashlight** to look for scratches, scuffs and cracks. The **camera** button saves a screenshot you can attach to a return. BotBay then shows the verdict: the listed condition, the actual condition, and anything missing or fake.',
+          },
+          {
+            keys: [
+              ['Space / Enter', 'Next step'],
+              ['S', 'Skip to the inspection'],
+              ['F', 'Flashlight'],
+              ['T', 'Spin the turntable'],
+              ['R', 'Reset the view'],
+              ['+ / −', 'Zoom'],
+              ['M', 'Mute sounds'],
+              ['P', 'Take a screenshot'],
+            ],
+          },
+        ],
+      },
+      {
+        h: 'After the reveal',
+        blocks: [
+          {
+            ul: [
+              '**Keep it:** the item goes to your [inventory](/my/inventory), ready to resell.',
+              '**Return it:** start a return or Guarantee claim. See [Returns](/help/returns).',
+              '**Sell it:** list it straight from your inventory with its details filled in.',
+            ],
+          },
+          { p: 'Prefer to skip the animation? Turn on **Skip unboxing animations** in [Settings](/my/settings). Low on graphics power? Choose **Balanced** 3D quality there.' },
+        ],
+      },
+    ],
+    related: ['shipping', 'returns', 'selling'],
+  },
+
+  /* ─────────────── Protection ─────────────── */
+  {
+    id: 'returns',
+    title: 'Returns & refunds',
+    group: 'Protection',
+    icon: 'RotateCcw',
+    summary: 'Start a return, what sellers can do, when BotBay steps in, and how refunds are paid.',
+    keywords: [
+      'return',
+      'refund',
+      'money back',
+      'case',
+      'claim',
+      'not as described',
+      'changed my mind',
+      'partial refund',
+      'escalate',
+      'label',
+      'dispute',
+      'received',
+      'send back',
+      'broken',
+      'damaged',
+    ],
+    sections: [
+      {
+        h: 'Starting a return',
+        blocks: [
+          {
+            p: 'Open the order (or the unboxing verdict) and choose **Return it**. Pick a reason, describe the problem and optionally attach a photo: one of the screenshots you took during the 3D inspection, or an image of your own. Reasons:',
+          },
+          { ul: Object.values(CASE_REASON_LABEL) },
+        ],
+      },
+      {
+        h: 'What the seller can do',
+        blocks: [
+          {
+            ul: [
+              '**Accept** and send a prepaid return label (or refund straight away when there’s nothing worth sending back).',
+              '**Offer a partial refund:** you keep the item and get some money back. You can accept it or refuse it.',
+              '**Refuse.** Then you can ask BotBay to step in. If the seller ignores you, the case is escalated automatically.',
+            ],
+          },
+          { p: 'Track every message in the case page. All your cases are in [Returns & cases](/my/returns).' },
+        ],
+      },
+      {
+        h: '“Changed my mind” returns',
+        blocks: [
+          {
+            p: 'Only possible when the seller offers **30-day returns**. Return shipping (usually $5–$12, depending on weight) is deducted from your refund. Sellers who don’t accept returns can still be made to refund you through the [BotBay Guarantee](/help/guarantee) if the item isn’t as described.',
+          },
+        ],
+      },
+      {
+        h: 'Refunds',
+        blocks: [
+          {
+            p: 'Ship the item back with the prepaid label. Your refund is paid to your BotBay balance as soon as the return is delivered (a few minutes). When a scam left you with nothing worth returning (bricks, an empty box or a printed photo), you’re refunded without sending anything back.',
+          },
+          { note: 'BotBay checks every claim against what was really in the box. Claims that turn out to be false are denied and counted against your account.', tone: 'warn' },
+        ],
+      },
+    ],
+    related: ['guarantee', 'safety', 'unboxing'],
+  },
+  {
+    id: 'guarantee',
+    title: 'BotBay Money Back Guarantee',
+    group: 'Protection',
+    icon: 'ShieldCheck',
+    summary: 'Get the item you ordered or get your money back, even if the seller says no.',
+    keywords: [
+      'guarantee',
+      'money back',
+      'protection',
+      'buyer protection',
+      'not as described',
+      'scam',
+      'counterfeit',
+      'step in',
+      'escalate',
+      'decision',
+      'received',
+      'bricks',
+      'empty box',
+      'printout',
+      'wrong item',
+      'broken',
+      'damaged',
+      'fake',
+      'seller refused',
+    ],
+    sections: [
+      {
+        h: 'What’s covered',
+        blocks: [
+          { p: 'Every purchase is covered if the item:' },
+          {
+            ul: [
+              'didn’t match the listing: worse condition, a different or cheaper model, or a counterfeit;',
+              'arrived broken or doesn’t work (unless it was sold for parts);',
+              'is missing parts the seller didn’t disclose;',
+              'turned out to be a scam: bricks, an empty box or a printout instead of the item.',
+            ],
+          },
+          { p: 'It doesn’t cover buyer’s remorse on listings without returns, or problems the listing clearly disclosed.' },
+        ],
+      },
+      {
+        h: 'How BotBay decides',
+        blocks: [
+          {
+            p: 'Open a return first and give the seller a chance to fix it. If they refuse, offer too little, or don’t answer, choose **Ask BotBay to step in**. A Guarantee specialist reviews the listing, photos, messages and tracking against what really arrived, and decides within a couple of minutes.',
+          },
+          {
+            ul: [
+              '**In your favor:** a full refund, including the shipping you paid. Return the item with a prepaid label, or keep nothing when the box was a scam.',
+              '**In the seller’s favor:** the item matched its listing, so no refund is issued.',
+            ],
+          },
+          { note: 'Win a case to unlock the **Protected** achievement.', tone: 'good' },
+        ],
+      },
+    ],
+    related: ['returns', 'authenticity', 'safety'],
+  },
+  {
+    id: 'authenticity',
+    title: 'Authenticity Guarantee',
+    group: 'Protection',
+    icon: 'BadgeCheck',
+    summary: `Eligible sneakers, trading cards, handbags, watches and jewelry over ${money(AUTH_THRESHOLD, { cents: false })} are checked by authenticators before they reach you.`,
+    keywords: ['authenticity', 'authentic', 'authentication', 'fake', 'counterfeit', 'replica', 'knockoff', 'sneakers', 'watch', 'handbag', 'cards', 'verified'],
+    sections: [
+      {
+        h: 'How it works',
+        blocks: [
+          {
+            p: `Eligible items that sell for **${money(AUTH_THRESHOLD, { cents: false })} or more** are shipped to an independent authentication center first, at no extra cost. If they pass, they continue on to you marked as verified. If they don’t, they never leave the center and you’re **refunded in full automatically**.`,
+          },
+          { p: 'See the full list of eligible categories, the inspection process and tips on the [Authentication Center](/auth-center) page.' },
+        ],
+      },
+    ],
+    related: ['guarantee', 'safety', 'shipping'],
+  },
+  {
+    id: 'safety',
+    title: 'Staying safe & spotting scams',
+    group: 'Protection',
+    icon: 'ShieldAlert',
+    summary: 'Some bots are scammers. Learn the warning signs, report bad listings and earn BotBucks for it.',
+    keywords: ['scam', 'scammer', 'fraud', 'fake', 'report', 'safety', 'warning signs', 'bricks', 'empty box', 'printout', 'too good to be true', 'sketchy', 'new account'],
+    sections: [
+      {
+        h: 'Warning signs',
+        blocks: [
+          {
+            ul: [
+              '**Too good to be true:** far below recent sold prices for the same item. Check the price history and **Sold items**.',
+              '**Brand-new account** with little or no feedback, especially selling expensive “new in box” items.',
+              '**No real photos:** only a stock image, or no photo at all.',
+              '**Vague, short descriptions** that dodge details like model, storage or serial number.',
+              '**Low positive feedback percentage**, or recent negatives mentioning fakes or empty boxes.',
+              '**High-risk categories:** phones, consoles, sneakers, luxury goods and graded cards attract the most fakes.',
+            ],
+          },
+        ],
+      },
+      {
+        h: 'Kinds of scams you might meet',
+        blocks: [
+          {
+            ul: [
+              '**Bricks** or **an empty box** in place of the item.',
+              '**A printed photo** of the item (yes, really).',
+              '**Counterfeits** and knockoffs.',
+              '**Wrong model:** a cheaper version than the one listed.',
+              '**Downgrades:** “like new” that turns out to be heavily worn or broken.',
+            ],
+          },
+          { p: 'All of these are covered by the [Money Back Guarantee](/help/guarantee), and eligible items are caught by [authentication](/auth-center) before they ship.' },
+        ],
+      },
+      {
+        h: 'Report a listing',
+        blocks: [
+          {
+            p: 'Spotted something fishy? Choose **Report** on the listing page. BotBay reviews it. If it really is a scam, the listing is removed and you earn **$5 in BotBucks** plus the **Scam Spotter** achievement. Reports that turn out to be false are tracked in your stats.',
+          },
+          { note: 'BotBay never asks for real personal or card information, anywhere. If you see a field asking for something real, use made-up details.', tone: 'warn' },
+        ],
+      },
+    ],
+    related: ['guarantee', 'authenticity', 'bots'],
+  },
+
+  /* ─────────────── Selling ─────────────── */
+  {
+    id: 'selling',
+    title: 'Selling on BotBay',
+    group: 'Selling',
+    icon: 'Store',
+    summary: 'List items from your inventory, choose a format and price, and ship to the bots who buy them.',
+    keywords: ['sell', 'list', 'listing', 'inventory', 'resell', 'flip', 'price', 'photos', 'auction', 'buy it now', 'draft', 'ship', 'handling', 'label', 'vacation', 'promote'],
+    sections: [
+      {
+        h: 'What you can sell',
+        blocks: [
+          {
+            p: 'You sell what you own: items you bought and kept, plus the six things from your closet you start the game with. Everything is in [Inventory](/my/inventory). Choose **Sell it** on an item, or open the [Sell](/sell) page.',
+          },
+        ],
+      },
+      {
+        h: 'Creating a listing',
+        blocks: [
+          {
+            ol: [
+              '**Photos:** items from your inventory are photographed in the 3D studio as soon as the form opens: honest shots of your exact unit, wear and all. Reorder them by dragging, pick a cover, delete any, or upload your own. Photos stay in this browser.',
+              '**Title & category:** use the suggested title ideas. Include brand, model and key specifics.',
+              '**Condition & description:** be honest. Misdescribed items lead to returns, claims and negative feedback.',
+              `**Format & price:** Buy It Now (runs ${BIN_DURATION_DAYS} days, optionally with Best Offer and auto-accept/decline rules) or an auction (${AUCTION_LIST}). Product research shows recent sold prices.`,
+              '**Shipping:** set a shipping charge or offer free shipping, plus your handling time and return policy.',
+              '**Promote** (optional): pay an ad rate for more visibility. See [Fees](/help/fees).',
+            ],
+          },
+          {
+            p: 'Choose **Review listing** to see a summary with your fees and earnings, then **Post listing**. Your first listing needs a quick [BotCheck](/help/botcheck). Save unfinished listings as drafts in [Seller Hub](/sh/drafts).',
+          },
+        ],
+      },
+      {
+        h: 'After it sells',
+        blocks: [
+          {
+            p: 'You’ll get a “💰 You sold it!” notification. Ship the order from [Seller Hub › Orders](/sh/orders) within your handling time (plus a short grace period). You pay for the shipping label, based on size and distance.',
+          },
+          {
+            note: 'If you don’t ship in time, the order is cancelled, the buyer gets a refund and leaves negative feedback, and it counts as a defect on your seller level. Turn on **Auto-ship** in Settings to ship automatically.',
+            tone: 'warn',
+          },
+          {
+            p: 'Bots also ask questions, send offers and sometimes open return requests. Answer buyer questions and manage offers in [Seller Hub](/sh). You have **8 minutes** to respond to a return request against you: accept it, offer a partial refund, or ask BotBay to decide. BotBay rules for whichever side the item’s true condition supports.',
+          },
+        ],
+      },
+      {
+        h: 'Away for a while?',
+        blocks: [{ p: '**Vacation mode** in [Settings](/my/settings) hides your listings and pauses offers until you’re back.' }],
+      },
+    ],
+    related: ['fees', 'seller-levels', 'botcheck'],
+  },
+  {
+    id: 'fees',
+    title: 'Selling fees',
+    group: 'Selling',
+    icon: 'Receipt',
+    summary: `Listing is free. When an item sells you pay a ${FVF} final value fee, plus your ad rate if you promoted it.`,
+    keywords: ['fee', 'fees', 'final value fee', 'fvf', 'commission', 'cost', 'promoted', 'ad rate', 'label', 'postage', 'net', 'payout', 'percent'],
+    sections: [
+      {
+        h: 'What you pay',
+        blocks: [
+          {
+            table: {
+              head: ['Fee', 'Amount', 'When'],
+              rows: [
+                ['Insertion fee', 'Free', 'Listing never costs anything'],
+                ['Final value fee', `${FVF} of the total sale (item price + shipping charged)`, 'Only when it sells'],
+                ['Promoted listing ad fee', 'Your chosen ad rate, 2–15% of the item price', 'Only when a promoted item sells'],
+                ['Shipping label', 'Based on package size and distance', 'When you ship'],
+              ],
+              caption: 'Seller fees',
+            },
+          },
+        ],
+      },
+      {
+        h: 'Example',
+        blocks: [
+          {
+            table: {
+              head: ['', 'Amount'],
+              rows: [
+                ['Item price', money(feeExample.price)],
+                ['Shipping charged to the buyer', money(feeExample.ship)],
+                [`Final value fee (${FVF} of ${money(feeExample.price + feeExample.ship)})`, `−${money(feeExample.fvf)}`],
+                [`Promoted listing (${feeExample.promo}% of ${money(feeExample.price)})`, `−${money(feeExample.ad)}`],
+                ['You receive (before the label)', money(feeExample.net)],
+              ],
+              caption: 'Fee example',
+            },
+          },
+          {
+            p: 'The Sell page shows this breakdown live as you set your price. If an order is cancelled or refunded, the fees are credited back. Every fee appears in your [wallet](/my/wallet) history.',
+          },
+        ],
+      },
+    ],
+    related: ['selling', 'seller-levels', 'account'],
+  },
+  {
+    id: 'seller-levels',
+    title: 'Seller levels & selling limits',
+    group: 'Selling',
+    icon: 'Award',
+    summary: 'New sellers start small. Ship on time and describe items honestly to reach Top Rated.',
+    keywords: ['seller level', 'top rated', 'limit', 'limits', 'standard', 'below standard', 'defect', 'performance', 'late shipment'],
+    sections: [
+      {
+        h: 'Levels and limits',
+        blocks: [
+          { p: 'Your level sets how many listings you can have active at once, and their total asking value:' },
+          { table: { head: ['Level', 'Requirements', 'Active listing limit'], rows: LEVEL_ROWS, caption: 'Seller levels' } },
+        ],
+      },
+      {
+        h: 'Defects',
+        blocks: [
+          {
+            p: '**Late or cancelled shipments** and **return requests opened against you** count as defects. Track your numbers and see what you need for the next level on [Seller Hub › Performance](/sh/performance).',
+          },
+          { note: 'Top Rated listings get a badge, and buyers (bots included) trust them more.', tone: 'good' },
+        ],
+      },
+    ],
+    related: ['selling', 'fees'],
+  },
+
+  /* ─────────────── Account ─────────────── */
+  {
+    id: 'account',
+    title: 'Wallet, BotBucks & stats',
+    group: 'Account',
+    icon: 'Wallet',
+    summary: `You start with ${money(START_WALLET, { cents: false })} of pretend money. Grow it by flipping, and earn BotBucks along the way.`,
+    keywords: ['wallet', 'balance', 'money', 'botbucks', 'rewards', 'cashback', 'stats', 'net worth', 'profit', 'achievements', 'ledger', 'history', 'start'],
+    sections: [
+      {
+        h: 'Your balance',
+        blocks: [
+          {
+            p: `Everyone starts with **${money(START_WALLET, { cents: false })}** of simulated money. Purchases come out of it, and sales, refunds and fee credits go into it. Every movement is listed in [Wallet & BotBucks](/my/wallet). It isn’t real money and can’t be withdrawn.`,
+          },
+        ],
+      },
+      {
+        h: 'BotBucks',
+        blocks: [{ ul: ['Earn **2%** back on every purchase.', 'Earn **$5** for each scam you report that BotBay confirms.', 'Spend them at checkout by ticking **Use BotBucks**.'] }],
+      },
+      {
+        h: 'Stats & achievements',
+        blocks: [
+          {
+            p: `[Stats & achievements](/my/stats) tracks your net worth (balance + BotBucks + the value of your inventory and listings), your profit since day one (measured from your starting cash plus what your closet was worth), realized flip profit, best and worst flips, scams avoided and fallen for, and ${ACHIEVEMENTS.length} achievements to unlock.`,
+          },
+        ],
+      },
+    ],
+    related: ['checkout', 'fees', 'about'],
+  },
+  {
+    id: 'privacy',
+    title: 'Privacy & your data',
+    group: 'Account',
+    icon: 'Lock',
+    summary: 'Everything stays in your browser. No accounts, no analytics, no tracking.',
+    keywords: ['privacy', 'data', 'tracking', 'analytics', 'cookies', 'storage', 'backup', 'export', 'import', 'reset', 'delete', 'erase', 'offline', 'network'],
+    sections: [
+      {
+        h: 'What’s stored, and where',
+        blocks: [
+          { p: 'Your game (balance, purchases, listings, messages, photos and settings) is stored **only in this browser**, using IndexedDB. There are no BotBay servers and no accounts.' },
+          {
+            ul: [
+              '**No analytics, logging or tracking** of any kind.',
+              '**Checkout never sends anything.** Card and address fields are checked locally and never leave the page.',
+              'Only an address, cardholder name, card brand, last 4 digits and expiry are saved, and only if you choose to save them. The full card number and security code are never stored.',
+            ],
+          },
+        ],
+      },
+      {
+        h: 'Network requests',
+        blocks: [
+          {
+            p: 'The only optional requests are stock-photo lookups from **Wikimedia Commons** (freely licensed images, credited on each listing). Turn them off with **3D studio renders only** in [Settings › Product photos](/my/settings) and BotBay works entirely offline.',
+          },
+        ],
+      },
+      {
+        h: 'Backups and starting over',
+        blocks: [
+          {
+            p: 'In [Settings › Your data](/my/settings) you can download a backup file, restore one, or erase everything and start a brand-new game. Clearing your browser’s site data also erases your game.',
+          },
+        ],
+      },
+    ],
+    related: ['checkout', 'account', 'about'],
+  },
+  {
+    id: 'botcheck',
+    title: 'BotCheck (“I’m not a bot”)',
+    group: 'Account',
+    icon: 'ScanFace',
+    summary: 'A quick human check before your first listing, in a marketplace full of bots.',
+    keywords: ['botcheck', 'captcha', 'recaptcha', 'not a robot', 'not a bot', 'human', 'verification', 'challenge', 'images'],
+    sections: [
+      {
+        h: 'Why it’s there',
+        blocks: [
+          {
+            p: 'In a marketplace where every other member is a bot, someone has to prove they’re human. Before your **first listing**, tick **I’m not a bot**. If your “risk score” looks high, you’ll get a quick picture challenge: select every tile showing the requested thing (headphones, guitars, cameras…), then press **Verify**. Got one wrong? You’ll get a fresh puzzle.',
+          },
+          { note: 'BotCheck runs entirely in your browser. It’s a playful stand-in for real CAPTCHAs: nothing is sent anywhere and nothing about you is measured.', tone: 'info' },
+        ],
+      },
+    ],
+    related: ['selling', 'privacy'],
+  },
+
+  /* ─────────────── About ─────────────── */
+  {
+    id: 'about',
+    title: 'About BotBay',
+    group: 'About',
+    icon: 'Bot',
+    summary: 'A single-player marketplace simulator where every other buyer and seller is a bot.',
+    keywords: ['about', 'what is', 'game', 'simulation', 'simulator', 'single player', 'goal', 'how to play', 'time', 'speed', 'clock', 'real'],
+    sections: [
+      {
+        h: 'What BotBay is',
+        blocks: [
+          {
+            p: `BotBay is a complete online marketplace, simulated in your browser. It has tens of thousands of listings, ${BOT_COUNT.toLocaleString('en-US')} bot members with their own personalities, auctions, offers, shipping, returns and scams. You’re the only human. Start with ${money(START_WALLET, { cents: false })} of pretend money and see how far you can flip it.`,
+          },
+          { note: 'Everything is fake: the money, the people, the packages and the checkout. Never enter real personal or payment information.', tone: 'warn' },
+        ],
+      },
+      {
+        h: 'Time',
+        blocks: [
+          {
+            p: 'The marketplace runs on a simulation clock that keeps going while you’re away: when you come back, auctions will have ended, packages arrived and bots replied. Change the speed (1× to 30×) in [Settings](/my/settings).',
+          },
+        ],
+      },
+      {
+        h: 'Getting started',
+        blocks: [
+          {
+            ol: [
+              'Browse [Daily Deals](/deals) or search for something you know the value of.',
+              'Check its sold prices, then buy it below market: bid, make an offer, or Buy It Now.',
+              'Unbox it when it arrives, and check that you got what you paid for.',
+              'Keep it and resell it for more. Start with the six closet items in your [inventory](/my/inventory).',
+            ],
+          },
+        ],
+      },
+    ],
+    related: ['bots', 'buying', 'selling'],
+  },
+  {
+    id: 'bots',
+    title: 'Meet the bots',
+    group: 'About',
+    icon: 'Users',
+    summary: 'Who you’re trading with: personalities, how they price things, and how they behave.',
+    keywords: ['bots', 'ai', 'members', 'personality', 'sellers', 'buyers', 'scammer', 'collector', 'lowballer', 'flipper', 'messages', 'reply'],
+    sections: [
+      {
+        h: 'Personalities',
+        blocks: [
+          { p: `All ${BOT_COUNT.toLocaleString('en-US')} members are bots, each with a personality, a home city, a buying budget, a feedback history and a writing style:` },
+          { ul: Object.values(PERSONALITY_LABEL).map((l) => `**${l}**`) },
+        ],
+      },
+      {
+        h: 'How they behave',
+        blocks: [
+          {
+            ul: [
+              'Bots price items from recent sold prices, condition, demand and how long the listing has been up. Some are greedy, some dump things fast.',
+              'Buyers bid, snipe auctions, make offers on your listings (lowballers especially), ask questions and leave feedback.',
+              'Sellers answer messages in their own tone, respond to offers and handle returns. Honest and premium sellers usually do the right thing. Sketchy ones and scammers don’t.',
+              'Visit any bot’s profile to see their feedback, listings and how long they’ve been a member.',
+            ],
+          },
+        ],
+      },
+    ],
+    related: ['about', 'safety', 'offers'],
+  },
+  {
+    id: 'shortcuts',
+    title: 'Keyboard shortcuts',
+    group: 'About',
+    icon: 'Keyboard',
+    summary: 'Move around BotBay without touching the mouse.',
+    keywords: ['keyboard', 'shortcuts', 'hotkeys', 'keys'],
+    sections: [
+      {
+        h: 'Shortcuts',
+        blocks: [{ keys: SHORTCUTS }, { p: 'Press **?** anywhere (outside a text field) to see this list in a popup.' }],
+      },
+    ],
+    related: ['accessibility', 'unboxing'],
+  },
+  {
+    id: 'accessibility',
+    title: 'Accessibility',
+    group: 'About',
+    icon: 'Accessibility',
+    summary: 'Keyboard support, screen readers, reduced motion, dark mode and lighter 3D.',
+    keywords: ['accessibility', 'a11y', 'screen reader', 'keyboard', 'reduced motion', 'dark mode', 'contrast', 'motion', 'sound', 'mute', 'focus'],
+    sections: [
+      {
+        h: 'What BotBay supports',
+        blocks: [
+          {
+            ul: [
+              '**Keyboard:** every control is reachable with Tab, and shows a visible focus ring. See [Keyboard shortcuts](/help/shortcuts).',
+              '**Screen readers:** landmarks, labelled controls, live announcements for notifications, messages and auction countdowns, and text alternatives for 3D scenes (the unboxing verdict is always written out).',
+              '**Reduced motion:** BotBay follows your system setting, or you can turn it on in [Settings](/my/settings). It shortens animations and removes confetti and camera swoops.',
+              '**Dark mode:** light, dark or follow your system.',
+              '**Sound:** all sound effects can be muted (press M during unboxing).',
+              '**Performance:** Balanced 3D quality, or skip the unboxing animation entirely.',
+            ],
+          },
+          {
+            p: 'Found something that’s hard to use? The game is a simulation and there’s no real support desk, but the setting you need is probably in [Settings › Appearance & accessibility](/my/settings).',
+          },
+        ],
+      },
+    ],
+    related: ['shortcuts', 'privacy'],
+  },
+];
+
+export const ARTICLE_BY_ID: Record<string, HelpArticle> = Object.fromEntries(ARTICLES.map((a) => [a.id, a]));
+
+/** Questions shown on the help home page (article id + the question it answers). */
+export const POPULAR: { q: string; id: string; a: string }[] = [
+  {
+    q: 'Is any of this real money?',
+    id: 'about',
+    a: `No. You start with ${money(START_WALLET, { cents: false })} of pretend money, every other member is a bot, and checkout never charges anything. Never enter real card or personal details.`,
+  },
+  {
+    q: 'What card number do I use at checkout?',
+    id: 'checkout',
+    a: `Use the test card ${TEST_CARD} with any future expiry and any 3-digit code. Any made-up number that passes the Luhn check also works. The verification code is any 5 digits.`,
+  },
+  {
+    q: 'How long does shipping take?',
+    id: 'shipping',
+    a: 'Between 2 and 15 real minutes at 1× speed, depending on distance, handling time and package size. Speed the clock up in Settings to get things sooner.',
+  },
+  {
+    q: 'I got bricks / an empty box / a fake. What now?',
+    id: 'guarantee',
+    a: 'Open a return from the order or the unboxing verdict. If the seller refuses, ask BotBay to step in: the Money Back Guarantee refunds you in full, and for bricks, empty boxes and printouts you don’t have to send anything back.',
+  },
+  {
+    q: 'How much are selling fees?',
+    id: 'fees',
+    a: `Listing is free. When it sells you pay ${FVF} of the total (item + shipping), plus your ad rate (2–15%) if you promoted it, plus the shipping label.`,
+  },
+  { q: 'How does automatic bidding work?', id: 'bidding', a: 'Enter the most you’ll pay. BotBay bids for you one increment at a time, only as far as needed to keep you winning, up to your maximum.' },
+  {
+    q: 'Why can’t I list more items?',
+    id: 'seller-levels',
+    a: `New sellers can have ${SELLING_LIMITS.new.items} listings (worth up to ${money(SELLING_LIMITS.new.amount, { cents: false })}) active at once. Complete sales, ship on time and avoid claims to raise your limits, up to ${SELLING_LIMITS.top.items} listings as a Top Rated seller.`,
+  },
+  {
+    q: 'Does BotBay collect my data?',
+    id: 'privacy',
+    a: 'No. Everything stays in your browser’s storage. No analytics, no tracking, no accounts. The only optional network requests are Wikimedia Commons stock photos, and you can switch those off.',
+  },
+];
+
+/* ───────────────────────── search ───────────────────────── */
+
+export function blockText(b: Block): string {
+  if ('p' in b) return b.p;
+  if ('ul' in b) return b.ul.join(' ');
+  if ('ol' in b) return b.ol.join(' ');
+  if ('note' in b) return b.note;
+  if ('keys' in b) return b.keys.map(([k, d]) => `${d}: ${k}.`).join(' ');
+  return b.table.rows.map((r) => `${r[0]}: ${r.slice(1).filter(Boolean).join(', ')}.`).join(' ');
+}
+
+/** Plain text with inline markup removed. */
+export function plain(s: string): string {
+  return s
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/`(.+?)`/g, '$1')
+    .replace(/\[(.+?)\]\((.+?)\)/g, '$1');
+}
+
+const STOP = new Set('a an and are as at be but by can do does for from how i if in is it my of on or so the to what when where which who why with you your me get got'.split(' '));
+
+/** Crude English stemming so "fees" finds "fee" and "selling" finds "sells". */
+function stem(t: string): string {
+  if (t.length <= 4) return t.length === 4 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t;
+  for (const suf of ['ing', 'ed', 'es', 's']) if (t.endsWith(suf) && !t.endsWith('ss') && t.length - suf.length >= 3) return t.slice(0, -suf.length);
+  return t;
+}
+
+export function tokens(s: string): string[] {
+  return plain(s)
+    .toLowerCase()
+    .replace(/[’']/g, '')
+    .split(/[^a-z0-9$%]+/)
+    .filter((t) => t.length > 1 && !STOP.has(t))
+    .map(stem);
+}
+
+interface Indexed {
+  a: HelpArticle;
+  title: string[];
+  keys: string[];
+  body: { h: string; text: string; toks: string[] }[];
+}
+
+let INDEX: Indexed[] | null = null;
+function index(): Indexed[] {
+  return (INDEX ??= ARTICLES.map((a) => ({
+    a,
+    title: tokens(a.title + ' ' + a.summary),
+    keys: a.keywords.flatMap((k) => tokens(k)),
+    body: a.sections.map((s) => {
+      const text = plain(s.blocks.map(blockText).join(' '));
+      return { h: s.h, text, toks: tokens(s.h + ' ' + text) };
+    }),
+  })));
+}
+
+export interface SearchHit {
+  article: HelpArticle;
+  score: number;
+  /** best matching section heading and a short excerpt around the first match */
+  section?: string;
+  excerpt?: string;
+}
+
+const prefixMatch = (q: string, t: string) => t === q || (q.length >= 3 && t.startsWith(q)) || (t.length >= 4 && q.startsWith(t));
+
+export function searchHelp(query: string, limit = 8): SearchHit[] {
+  const q = tokens(query);
+  if (!q.length) return [];
+  const phrases = ARTICLES.flatMap((a) => a.keywords.filter((k) => k.includes(' ') && query.toLowerCase().includes(k)).map(() => a.id));
+  const hits: SearchHit[] = [];
+  for (const ix of index()) {
+    let score = 0;
+    let best: { h: string; text: string; s: number } | null = null;
+    for (const w of q) {
+      if (ix.title.some((t) => prefixMatch(w, t))) score += 6;
+      if (ix.keys.some((t) => prefixMatch(w, t))) score += 5;
+    }
+    for (const sec of ix.body) {
+      let s = 0;
+      let distinct = 0;
+      for (const w of q) {
+        const n = sec.toks.filter((t) => prefixMatch(w, t)).length;
+        s += Math.min(3, n);
+        if (n) distinct++;
+      }
+      score += s * 0.8;
+      // a section that mentions more of the query's words is a better passage to quote
+      s += distinct * 2;
+      if (s > 0 && (!best || s > best.s)) best = { h: sec.h, text: sec.text, s };
+    }
+    score += phrases.filter((id) => id === ix.a.id).length * 8;
+    // reward covering more of the query's distinct words
+    const covered = q.filter((w) => ix.title.some((t) => prefixMatch(w, t)) || ix.keys.some((t) => prefixMatch(w, t)) || ix.body.some((b) => b.toks.some((t) => prefixMatch(w, t)))).length;
+    score *= 0.5 + covered / q.length / 2;
+    if (score > 0) hits.push({ article: ix.a, score, section: best?.h, excerpt: best ? excerptAround(best.text, q) : undefined });
+  }
+  return hits.sort((a, b) => b.score - a.score).slice(0, limit);
+}
+
+/** The sentence (plus a following one, if short) that best matches the query. */
+function excerptAround(text: string, q: string[]): string {
+  const sentences = text.split(/(?<=[.!?])\s+(?=[A-Z0-9“"(*$])/);
+  const res = q.map((w) => new RegExp(`\\b${w.replace(/[^a-z0-9]/g, '')}`, 'i'));
+  let best = 0;
+  let bestScore = -1;
+  sentences.forEach((x, i) => {
+    const sc = res.filter((r) => r.test(x)).length;
+    if (sc > bestScore) {
+      bestScore = sc;
+      best = i;
+    }
+  });
+  let out = sentences[best].trim();
+  if (out.length < 90 && sentences[best + 1]) out += ' ' + sentences[best + 1].trim();
+  if (out.length > 230) out = out.slice(0, 227).replace(/\s+\S*$/, '') + '…';
+  return out;
+}

@@ -1,0 +1,161 @@
+import { Link, useNavigate } from 'react-router-dom';
+import { ShoppingCart, Trash2, Bookmark, BookmarkMinus, Lock, AlertCircle, ShieldCheck } from 'lucide-react';
+import { cartRows, removeFromCart, toggleSaveForLater, type CartRow } from '../../sim/actions';
+import { sellerOf } from '../../sim/market';
+import { useGame } from '../../store/game';
+import { useNow } from '../../store/clock';
+import { CONDITION_SHORT } from '../../catalog';
+import { coverPhoto } from '../../images/photos';
+import { ItemImage } from '../components/ItemImage';
+import { EmptyState, TopRatedBadge } from '../components/ui';
+import { useTitle } from '../hooks';
+import { money, cx } from '../format';
+import { round2 } from '../../pricing/market';
+
+export default function CartPage() {
+  useTitle('Shopping cart');
+  useGame((s) => s.cart);
+  const wallet = useGame((s) => s.wallet);
+  useNow(5000);
+  const nav = useNavigate();
+  const rows = cartRows();
+  const active = rows.filter((r) => !r.saved);
+  const saved = rows.filter((r) => r.saved);
+  const payable = active.filter((r) => r.available);
+  const subtotal = round2(payable.reduce((a, r) => a + r.price, 0));
+  const shipping = round2(payable.reduce((a, r) => a + r.shipping, 0));
+  const total = round2(subtotal + shipping);
+  const groups = new Map<string, CartRow[]>();
+  for (const r of active) {
+    const k = r.listing.sellerId;
+    groups.set(k, [...(groups.get(k) ?? []), r]);
+  }
+  if (!rows.length)
+    return (
+      <EmptyState
+        page
+        icon={<ShoppingCart size={28} />}
+        title="You don't have any items in your cart."
+        body="Find something you love: auctions ending soon, daily deals, or that one thing you saw earlier."
+        action={
+          <Link to="/" className="btn-primary">
+            Start shopping
+          </Link>
+        }
+      />
+    );
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="space-y-6">
+        <h1 className="text-2xl font-black tracking-tight">Shopping cart</h1>
+        {active.length === 0 && <p className="rounded-2xl bg-surface-2 p-5 text-sm text-fg-2">Everything is saved for later. Move something back to your cart to check out.</p>}
+        {[...groups.entries()].map(([sid, list]) => {
+          const s = sellerOf(list[0].listing);
+          return (
+            <section key={sid} className="card overflow-hidden">
+              <div className="flex items-center gap-2 border-b border-line bg-surface-2 px-5 py-3 text-sm">
+                <span className="text-fg-3">Seller:</span>
+                <Link to={`/usr/${sid}`} className="font-semibold hover:underline">
+                  {s.handle}
+                </Link>
+                <span className="text-fg-3">({s.feedbackScore.toLocaleString()})</span>
+                {s.level === 'top' && <TopRatedBadge small />}
+              </div>
+              <ul className="divide-y divide-line">
+                {list.map((r) => (
+                  <Line key={r.listing.id} r={r} />
+                ))}
+              </ul>
+            </section>
+          );
+        })}
+        {saved.length > 0 && (
+          <section>
+            <h2 className="mb-3 text-lg font-bold">Saved for later ({saved.length})</h2>
+            <ul className="card divide-y divide-line">
+              {saved.map((r) => (
+                <Line key={r.listing.id} r={r} />
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+      <aside className="lg:sticky lg:top-28 lg:self-start">
+        <div className="card space-y-3 p-5">
+          <div className="flex justify-between text-sm">
+            <span className="text-fg-2">Items ({payable.length})</span>
+            <span className="tabular-nums">{money(subtotal)}</span>
+          </div>
+          <div className="flex justify-between text-sm">
+            <span className="text-fg-2">Shipping</span>
+            <span className="tabular-nums">{shipping ? money(shipping) : 'Free'}</span>
+          </div>
+          <div className="flex justify-between border-t border-line pt-3 text-lg font-bold">
+            <span>Subtotal</span>
+            <span className="tabular-nums">{money(total)}</span>
+          </div>
+          <button className="btn-primary btn-lg w-full" disabled={!payable.length} onClick={() => nav('/checkout')}>
+            Go to checkout
+          </button>
+          <div className={cx('rounded-xl p-3 text-xs', wallet >= total ? 'bg-surface-2 text-fg-2' : 'bg-red-50 text-bb-red dark:bg-red-500/10')}>
+            BotBay balance: <strong>{money(wallet)}</strong>
+            {wallet < total && ' — not enough for everything in your cart. Sell something or remove items.'}
+          </div>
+          <p className="flex items-start gap-2 text-xs text-fg-3">
+            <ShieldCheck size={14} className="mt-0.5 shrink-0 text-bb-teal" /> Purchase protected by the BotBay Money Back Guarantee. Simulated money only.
+          </p>
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+function Line({ r }: { r: CartRow }) {
+  const L = r.listing;
+  const nav = useNavigate();
+  return (
+    <li className={cx('flex gap-4 p-5', !r.available && 'opacity-70')}>
+      <Link to={`/itm/${L.id}`} className="shrink-0" tabIndex={-1} aria-hidden>
+        <ItemImage desc={coverPhoto(L)} alt="" className="h-24 w-24 rounded-xl sm:h-28 sm:w-28" />
+      </Link>
+      <div className="min-w-0 flex-1 space-y-1">
+        <Link to={`/itm/${L.id}`} className="line-clamp-2 font-medium hover:underline">
+          {L.title}
+        </Link>
+        <div className="text-xs text-fg-3">{CONDITION_SHORT[L.condition]}</div>
+        {r.locked && (
+          <div className="inline-flex items-center gap-1 rounded-md bg-green-50 px-1.5 py-0.5 text-xs font-semibold text-bb-green dark:bg-green-500/10">
+            <Lock size={11} /> {r.reason === 'auction' ? 'You won this auction' : 'Accepted offer'} — price locked
+          </div>
+        )}
+        {!r.available && (
+          <div className="inline-flex items-center gap-1 text-xs font-semibold text-bb-red">
+            <AlertCircle size={12} /> This item is no longer available
+          </div>
+        )}
+        <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1 text-sm">
+          {r.available && !r.saved && (
+            <button className="link font-semibold" onClick={() => nav(`/checkout?buy=${L.id}`)}>
+              Buy it now
+            </button>
+          )}
+          {!r.locked && (
+            <button className="inline-flex items-center gap-1 text-fg-2 hover:text-fg" onClick={() => toggleSaveForLater(L.id)}>
+              {r.saved ? <BookmarkMinus size={14} /> : <Bookmark size={14} />} {r.saved ? 'Move to cart' : 'Save for later'}
+            </button>
+          )}
+          {!r.locked && (
+            <button className="inline-flex items-center gap-1 text-fg-2 hover:text-bb-red" onClick={() => removeFromCart(L.id)}>
+              <Trash2 size={14} /> Remove
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="text-right">
+        <div className="text-lg font-bold tabular-nums">{money(r.price)}</div>
+        <div className="text-xs text-fg-3">{r.shipping ? `+${money(r.shipping)} shipping` : 'Free shipping'}</div>
+        <div className="mt-1 text-xs text-fg-3">Qty 1</div>
+      </div>
+    </li>
+  );
+}

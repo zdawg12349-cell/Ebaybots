@@ -1,0 +1,490 @@
+import type { Condition } from '../catalog/types';
+import type { AuctionBid, Listing, ScamType, Truth, UserListing } from '../sim/types';
+
+export interface Place {
+  lat: number;
+  lon: number;
+  label: string;
+}
+
+export interface Profile {
+  username: string;
+  displayName: string;
+  joined: number;
+  home: Place;
+  avatarHue: number;
+  bio: string;
+}
+
+export interface Settings {
+  theme: 'light' | 'dark' | 'system';
+  muted: boolean;
+  reducedMotion: boolean;
+  skipUnboxing: boolean;
+  photoSource: 'web' | 'render';
+  speed: number;
+  autoShip: boolean;
+  vacation: boolean;
+  quality: 'high' | 'balanced';
+}
+
+export type LedgerType = 'start' | 'purchase' | 'sale' | 'fee_fvf' | 'fee_promo' | 'refund_in' | 'refund_out' | 'label' | 'reward' | 'bonus';
+
+export interface LedgerEntry {
+  id: string;
+  t: number;
+  type: LedgerType;
+  amount: number;
+  memo: string;
+  ref?: string;
+}
+
+export interface CartLine {
+  listingId: string;
+  addedAt: number;
+  /** price locked by an accepted offer or a won auction */
+  lockedPrice?: number;
+  reason?: 'offer' | 'auction';
+  saved?: boolean;
+}
+
+export interface WatchEntry {
+  listingId: string;
+  addedAt: number;
+  priceAtAdd: number;
+  notifiedEnding?: boolean;
+  notifiedDrop?: boolean;
+}
+
+export interface SearchFilters {
+  q: string;
+  cat?: string;
+  minPrice?: number;
+  maxPrice?: number;
+  conditions?: Condition[];
+  formats?: ('auction' | 'bin' | 'offers')[];
+  freeShipping?: boolean;
+  fastShipping?: boolean;
+  returns?: boolean;
+  topRated?: boolean;
+  minSellerPct?: number;
+  location?: 'any' | 'us' | 'intl' | 'near';
+  sold?: boolean;
+  specifics?: Record<string, string[]>;
+  sort?: SortKey;
+  auth?: boolean;
+  refurb?: boolean;
+  /** only fixed-price listings the seller has marked down */
+  sale?: boolean;
+}
+
+export type SortKey = 'best' | 'ending' | 'newest' | 'price_asc' | 'price_desc' | 'distance';
+
+export interface SavedSearch {
+  id: string;
+  name: string;
+  filters: SearchFilters;
+  createdAt: number;
+  notify: boolean;
+  newIds: string[];
+  lastSeen: number;
+}
+
+export interface MyAuction {
+  listingId: string;
+  bids: AuctionBid[];
+  notified?: Record<string, boolean>;
+  resolved?: 'won' | 'lost';
+}
+
+export type OfferStatus = 'pending' | 'accepted' | 'declined' | 'countered' | 'expired' | 'withdrawn' | 'purchased';
+
+export interface MyOffer {
+  id: string;
+  listingId: string;
+  sellerId: string;
+  amount: number;
+  message: string;
+  status: OfferStatus;
+  counter?: number;
+  round: number;
+  createdAt: number;
+  respondAt: number;
+  expiresAt?: number;
+  reply?: string;
+}
+
+export type ShipStatus = 'processing' | 'shipped' | 'in_transit' | 'auth_center' | 'out_for_delivery' | 'delivered' | 'auth_failed' | 'cancelled';
+
+export interface Timeline {
+  placed: number;
+  shipped: number;
+  inTransit: number;
+  auth?: number;
+  outForDelivery: number;
+  delivered: number;
+}
+
+export interface Purchase {
+  id: string;
+  orderId: string;
+  listingId: string;
+  itemId: number;
+  title: string;
+  condition: Condition;
+  price: number;
+  shipping: number;
+  sellerId: string;
+  returns: 'none' | '30d';
+  photos: number;
+  stockPhoto: boolean;
+  disclosed: string[];
+  truth: Truth;
+  auth: boolean;
+  timeline: Timeline;
+  status: ShipStatus;
+  notified: string[];
+  unboxed: boolean;
+  decision: 'none' | 'kept' | 'return_open' | 'returned' | 'refunded';
+  caseId?: string;
+  feedbackLeft?: boolean;
+  carrier: string;
+  tracking: string;
+  from: Place;
+  to: Place;
+  fairAtPurchase: number;
+  via: 'bin' | 'auction' | 'offer';
+  /** listing seed for descriptions etc. */
+  descSeed: number;
+  vague: boolean;
+  invId?: string;
+  /** did the authentication center verify it */
+  passedAuth?: boolean;
+  feedbackFromSeller?: boolean;
+  /** photo ids of screenshots taken during the 3D inspection (newest last), for return evidence */
+  shots?: string[];
+}
+
+export interface Address {
+  first: string;
+  last: string;
+  email: string;
+  street: string;
+  city: string;
+  region: string;
+  zip: string;
+  country: string;
+}
+
+export interface Order {
+  id: string;
+  number: string;
+  createdAt: number;
+  purchaseIds: string[];
+  subtotal: number;
+  shipping: number;
+  tax: number;
+  total: number;
+  botbucksUsed: number;
+  address: Address;
+  cardLast4: string;
+}
+
+export interface InventoryItem {
+  id: string;
+  itemId: number;
+  /** TRUE condition, as discovered on unboxing */
+  condition: Condition;
+  missing: string[];
+  scam: ScamType | null;
+  wrongItemId: number | null;
+  broken: boolean;
+  costBasis: number;
+  acquiredAt: number;
+  source: 'purchase' | 'closet';
+  purchaseId?: string;
+  listingId?: string;
+  soldAt?: number;
+  title: string;
+}
+
+export type SaleStatus = 'awaiting_shipment' | 'shipped' | 'delivered' | 'completed' | 'claim' | 'returned' | 'cancelled';
+
+export interface Sale {
+  id: string;
+  listingId: string;
+  itemId: number;
+  title: string;
+  buyerId: string;
+  price: number;
+  shipping: number;
+  fvf: number;
+  promoFee: number;
+  label: number;
+  net: number;
+  soldAt: number;
+  status: SaleStatus;
+  shipBy: number;
+  shippedAt?: number;
+  deliverAt?: number;
+  deliveredAt?: number;
+  claimedCondition: Condition;
+  trueCondition: Condition;
+  invId: string | null;
+  costBasis: number;
+  caseId?: string;
+  feedbackFromBuyer?: string;
+  feedbackLeft?: boolean;
+  notified: string[];
+  from: Place;
+  to: Place;
+  carrier: string;
+  tracking: string;
+  late?: boolean;
+  via: 'bin' | 'auction' | 'offer' | 'watchers';
+  promoted: boolean;
+}
+
+export type CaseReason = 'not_as_described' | 'wrong_item' | 'damaged' | 'counterfeit' | 'missing_parts' | 'doesnt_work' | 'changed_mind';
+
+export const CASE_REASON_LABEL: Record<CaseReason, string> = {
+  not_as_described: 'Item is not as described',
+  wrong_item: 'Received the wrong item',
+  damaged: 'Arrived damaged',
+  counterfeit: "Doesn't seem authentic (counterfeit)",
+  missing_parts: 'Missing parts or pieces',
+  doesnt_work: "Doesn't work or is defective",
+  changed_mind: 'Changed my mind / no longer needed',
+};
+
+export type CaseStatus = 'open' | 'seller_responded' | 'escalated' | 'awaiting_return' | 'return_shipped' | 'closed_refunded' | 'closed_denied' | 'closed_buyer_kept';
+
+export interface CaseMsg {
+  from: string;
+  text: string;
+  t: number;
+}
+
+export interface Case {
+  id: string;
+  role: 'buyer' | 'seller';
+  purchaseId?: string;
+  saleId?: string;
+  counterpartyId: string;
+  reason: CaseReason;
+  details: string;
+  screenshotId?: string;
+  status: CaseStatus;
+  messages: CaseMsg[];
+  createdAt: number;
+  nextAt: number;
+  sellerStance?: 'accept' | 'partial' | 'refuse';
+  decision?: { valid: boolean; note: string; at: number };
+  returnLabel?: { shippedAt?: number; deliverAt?: number; delivered?: boolean };
+  refundAmount: number;
+  stage: number;
+}
+
+export interface ChatMsg {
+  id: string;
+  from: string;
+  text: string;
+  t: number;
+}
+
+export interface Thread {
+  id: string;
+  botId: string;
+  listingId?: string;
+  subject: string;
+  messages: ChatMsg[];
+  unread: number;
+  lastAt: number;
+  typingUntil?: number;
+  pendingReplies: { at: number; text: string }[];
+}
+
+export type NotifType =
+  | 'outbid'
+  | 'won'
+  | 'lost'
+  | 'offer'
+  | 'sold'
+  | 'message'
+  | 'shipping'
+  | 'delivered'
+  | 'saved_search'
+  | 'price_drop'
+  | 'ending'
+  | 'feedback'
+  | 'case'
+  | 'achievement'
+  | 'question'
+  | 'system';
+
+export interface Notification {
+  id: string;
+  t: number;
+  type: NotifType;
+  title: string;
+  body: string;
+  link?: string;
+  read: boolean;
+}
+
+export interface FeedbackEntry {
+  id: string;
+  t: number;
+  from: string;
+  to: string;
+  role: 'buyer' | 'seller';
+  rating: 'positive' | 'neutral' | 'negative';
+  stars?: { described: number; communication: number; shippingTime: number; shippingCost: number };
+  comment: string;
+  title: string;
+  price: number;
+}
+
+export interface Question {
+  id: string;
+  listingId: string;
+  botId: string;
+  text: string;
+  t: number;
+  answer?: string;
+  answeredAt?: number;
+  threadId?: string;
+}
+
+export interface BotOffer {
+  id: string;
+  listingId: string;
+  botId: string;
+  amount: number;
+  status: OfferStatus;
+  createdAt: number;
+  expiresAt: number;
+  counter?: number;
+  round: number;
+  message: string;
+  /** when the bot answers the player's counteroffer */
+  respondAt?: number;
+  /** the bot's private maximum */
+  wtp: number;
+  reply?: string;
+}
+
+export interface Report {
+  listingId: string;
+  t: number;
+  reason: string;
+  outcome: 'pending' | 'scam_confirmed' | 'no_violation';
+  decideAt: number;
+}
+
+export interface SellDraft {
+  id: string;
+  updatedAt: number;
+  data: SellForm;
+}
+
+export interface SellForm {
+  photoIds: string[];
+  title: string;
+  itemId: number | null;
+  categoryId: string;
+  condition: Condition | '';
+  description: string;
+  specifics: [string, string][];
+  format: 'bin' | 'auction';
+  price: string;
+  acceptOffers: boolean;
+  autoAccept: string;
+  autoDecline: string;
+  startPrice: string;
+  reserve: string;
+  durationMin: number;
+  freeShipping: boolean;
+  shippingCost: string;
+  handlingMin: number;
+  returns: 'none' | '30d';
+  promote: boolean;
+  promoRate: number;
+  invId: string | null;
+}
+
+/** Saved locally only. The full card number and CVV are never stored. */
+export interface SavedCheckout {
+  address: Address;
+  cardLast4: string;
+  cardBrand: string;
+  expiry: string;
+  nameOnCard: string;
+}
+
+export interface Viewed {
+  listingId: string;
+  itemId: number;
+  t: number;
+}
+
+export interface ScheduledEvent {
+  id: string;
+  at: number;
+  kind: string;
+  ref: string;
+}
+
+export interface GameState {
+  version: number;
+  createdAt: number;
+  profile: Profile;
+  settings: Settings;
+  clock: { baseSim: number; baseReal: number; speed: number; lastProcessed: number };
+  wallet: number;
+  botbucks: number;
+  ledger: LedgerEntry[];
+  cart: CartLine[];
+  watchlist: WatchEntry[];
+  savedSearches: SavedSearch[];
+  savedSellers: string[];
+  recentSearches: string[];
+  viewed: Viewed[];
+  auctions: MyAuction[];
+  offers: MyOffer[];
+  orders: Order[];
+  purchases: Purchase[];
+  inventory: InventoryItem[];
+  listings: UserListing[];
+  drafts: SellDraft[];
+  sales: Sale[];
+  cases: Case[];
+  threads: Thread[];
+  notifications: Notification[];
+  feedback: FeedbackEntry[];
+  questions: Question[];
+  botOffers: BotOffer[];
+  reports: Report[];
+  /** listing ids that left the market because of the player (bought, removed by a report) */
+  taken: string[];
+  checkout: { saved: SavedCheckout | null; verifiedEmails: string[]; askedToSave: boolean };
+  achievements: Record<string, number>;
+  stats: {
+    scamsFallenFor: number;
+    scamsReported: number;
+    casesWon: number;
+    casesLost: number;
+    claimsAgainstMe: number;
+    unboxed: number;
+    snipes: number;
+    offersAccepted: number;
+    lateShipments: number;
+    falseReports: number;
+    /** Net worth on day one: the starting wallet plus what the closet items were worth. Profit is measured from here. */
+    startWorth?: number;
+  };
+  counters: { order: number; listing: number; id: number };
+  onboarded: boolean;
+}
+
+export type { Listing, UserListing };

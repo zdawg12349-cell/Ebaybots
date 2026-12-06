@@ -1,0 +1,261 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /*
+   * Brand colours come in two kinds. The plain name (text-bb-teal, border-bb-red, bg-bb-green/10 …)
+   * follows the theme: a deeper shade in light mode and a lighter one in dark mode, so text in
+   * that colour always reads at 4.5:1 or better on every surface. The -600 shades are fixed,
+   * deep enough to carry white text in both themes, and are what solid fills use.
+   */
+  --color-bb-teal: var(--bb-teal);
+  --color-bb-teal-600: #0b8473;
+  --color-bb-teal-700: #086a5c;
+  --color-bb-teal-50: #e7f7f4;
+  --color-bb-teal-100: #c9eee7;
+  --color-bb-ink: #13203b;
+  --color-bb-orange: var(--bb-orange);
+  --color-bb-orange-600: #c2410c;
+  --color-bb-orange-50: #fff1eb;
+  --color-bb-yellow: #ffbe3d;
+  --color-bb-violet: var(--bb-violet);
+  --color-bb-violet-600: #6345f0;
+  --color-bb-violet-50: #f0ecff;
+  --color-bb-red: var(--bb-red);
+  --color-bb-red-600: #c93030;
+  --color-bb-green: var(--bb-green);
+  --color-bb-green-600: #18834a;
+
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-fg-2: var(--fg-2);
+  --color-fg-3: var(--fg-3);
+
+  --animate-shimmer: shimmer 1.4s linear infinite;
+  --animate-pop: pop 0.25s ease-out;
+  --animate-slide-up: slideUp 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-fade: fade 0.2s ease-out;
+
+  @keyframes shimmer {
+    0% {
+      background-position: -400px 0;
+    }
+    100% {
+      background-position: 400px 0;
+    }
+  }
+  @keyframes pop {
+    0% {
+      transform: scale(0.85);
+      opacity: 0;
+    }
+    100% {
+      transform: scale(1);
+      opacity: 1;
+    }
+  }
+  @keyframes slideUp {
+    0% {
+      transform: translateY(12px);
+      opacity: 0;
+    }
+    100% {
+      transform: translateY(0);
+      opacity: 1;
+    }
+  }
+  @keyframes fade {
+    0% {
+      opacity: 0;
+    }
+    100% {
+      opacity: 1;
+    }
+  }
+}
+
+:root {
+  --surface: #ffffff;
+  --surface-2: #f6f7f9;
+  --surface-3: #eceef2;
+  --line: #e1e4ea;
+  --fg: #13203b;
+  --fg-2: #4a5568;
+  --fg-3: #636b7a;
+  --bb-teal: #0a7465;
+  --bb-green: #15733d;
+  --bb-red: #c22f2f;
+  --bb-orange: #b2441c;
+  --bb-violet: #5f3ee6;
+  --viz-1: #0e9a87;
+  --viz-2: #e8590c;
+  --viz-grid: #eceef2;
+  color-scheme: light;
+}
+
+.dark {
+  --surface: #11161f;
+  --surface-2: #0b0f16;
+  --surface-3: #1b2230;
+  --line: #273041;
+  --fg: #e8edf5;
+  --fg-2: #aab4c5;
+  --fg-3: #8a95a8;
+  --bb-teal: #2bb8a3;
+  --bb-green: #34c37a;
+  --bb-red: #f26b6b;
+  --bb-orange: #ff8a57;
+  --bb-violet: #a593ff;
+  --viz-1: #1fa894;
+  --viz-2: #e8702f;
+  --viz-grid: #222a38;
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  border-color: var(--line);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-bb-teal);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation-duration: 0.001ms !important;
+  transition-duration: 0.001ms !important;
+}
+
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition-all select-none disabled:cursor-not-allowed disabled:opacity-50 active:scale-[0.98];
+}
+@utility btn-primary {
+  @apply btn bg-bb-teal-600 text-white shadow-sm hover:bg-bb-teal-700;
+}
+@utility btn-secondary {
+  @apply btn border-2 border-bb-teal text-bb-teal hover:bg-bb-teal-50 dark:hover:bg-bb-teal/10;
+}
+@utility btn-ghost {
+  @apply btn text-fg-2 hover:bg-surface-3;
+}
+@utility btn-danger {
+  @apply btn bg-bb-red-600 text-white hover:brightness-110;
+}
+@utility btn-dark {
+  @apply btn bg-bb-ink text-white hover:brightness-125 dark:bg-white dark:text-bb-ink;
+}
+@utility btn-sm {
+  @apply px-3.5 py-1.5 text-xs;
+}
+@utility btn-lg {
+  @apply px-7 py-3.5 text-base;
+}
+@utility hero-ctl {
+  @apply grid h-8 w-8 place-items-center rounded-full bg-black/20 text-white backdrop-blur-sm transition hover:bg-black/35 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white;
+}
+@utility card {
+  @apply rounded-2xl border border-line bg-surface;
+}
+@utility input {
+  @apply w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-fg outline-none transition placeholder:text-fg-3 focus:border-bb-teal focus:ring-2 focus:ring-bb-teal/25;
+}
+@utility input-error {
+  @apply border-bb-red focus:border-bb-red focus:ring-bb-red/20;
+}
+@utility label {
+  @apply mb-1.5 block text-xs font-semibold tracking-wide text-fg-2 uppercase;
+}
+@utility chip {
+  @apply inline-flex items-center gap-1 rounded-full border border-line px-3 py-1 text-xs font-medium text-fg-2 transition hover:border-bb-teal hover:text-bb-teal;
+}
+@utility chip-on {
+  @apply border-bb-teal bg-bb-teal-50 text-bb-teal-700 dark:bg-bb-teal/15 dark:text-bb-teal-100;
+}
+@utility link {
+  @apply text-bb-teal underline decoration-1 underline-offset-2 hover:decoration-2;
+}
+@utility skeleton {
+  background: linear-gradient(90deg, var(--surface-3) 0px, var(--surface-2) 120px, var(--surface-3) 240px);
+  background-size: 800px 100%;
+  @apply animate-shimmer;
+}
+@utility badge {
+  @apply inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold;
+}
+@utility section-title {
+  @apply text-xl font-bold tracking-tight text-fg sm:text-2xl;
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* SVG checkmark for successful payment */
+.check-circle {
+  stroke-dasharray: 166;
+  stroke-dashoffset: 166;
+  animation: check-stroke 0.6s cubic-bezier(0.65, 0, 0.45, 1) forwards;
+}
+.check-tick {
+  transform-origin: 50% 50%;
+  stroke-dasharray: 48;
+  stroke-dashoffset: 48;
+  animation: check-stroke 0.35s cubic-bezier(0.65, 0, 0.45, 1) 0.6s forwards;
+}
+.check-wrap {
+  animation: check-scale 0.3s ease-in-out 0.9s both;
+}
+@keyframes check-stroke {
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes check-scale {
+  0%,
+  100% {
+    transform: none;
+  }
+  50% {
+    transform: scale3d(1.1, 1.1, 1);
+  }
+}
+
+.zoom-lens {
+  background-repeat: no-repeat;
+}
+
+@keyframes slideBar {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(330%);
+  }
+}

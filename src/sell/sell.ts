@@ -1,0 +1,404 @@
+import { getItem, CONDITION_LABEL } from '../catalog';
+import type { Condition } from '../catalog/types';
+import { getBot } from '../bots/botGen';
+import { distanceKm } from '../bots/locations';
+import { MIN, DAY, round2 } from '../pricing/market';
+import { planShipment, postageCost } from '../shipping/shipping';
+import { useGame, simNow, addLedger, notify, toast, money, nextId, gameSalt } from '../store/game';
+import type { SellForm, FeedbackEntry } from '../store/types';
+import type { UserListing, Truth } from '../sim/types';
+import { ME } from '../sim/auction';
+import { botMessage } from '../sim/actions';
+import { sellingLimits } from '../economy/economy';
+import { Rng, hashInts, hashStr, WORLD_SEED } from '../lib/rng';
+import { feedbackComment } from '../bots/templates';
+import { createSale } from '../bots/brain';
+
+export const AUCTION_DURATIONS = [3, 5, 10, 15, 30, 60, 180, 1440]; // sim-minutes
+export const BIN_DURATION_DAYS = 30;
+
+export function emptySellForm(): SellForm {
+  return {
+    photoIds: [],
+    title: '',
+    itemId: null,
+    categoryId: '',
+    condition: '',
+    description: '',
+    specifics: [],
+    format: 'bin',
+    price: '',
+    acceptOffers: true,
+    autoAccept: '',
+    autoDecline: '',
+    startPrice: '',
+    reserve: '',
+    durationMin: 10,
+    freeShipping: true,
+    shippingCost: '',
+    handlingMin: 2,
+    returns: '30d',
+    promote: false,
+    promoRate: 4,
+    invId: null,
+  };
+}
+
+export type SellErrors = Partial<Record<keyof SellForm | 'limits', string>>;
+
+function num(s: string): number {
+  const v = Number(String(s).replace(/[$,\s]/g, ''));
+  return Number.isFinite(v) ? v : NaN;
+}
+
+export function validateSellForm(f: SellForm): SellErrors {
+  const e: SellErrors = {};
+  if (f.itemId === null) e.itemId = 'Pick the matching product so buyers can find it';
+  if (f.title.trim().length < 6) e.title = 'Add a descriptive title (at least 6 characters)';
+  if (f.title.length > 80) e.title = 'Titles can be up to 80 characters';
+  if (!f.condition) e.condition = 'Choose a condition';
+  if (f.description.trim().length < 10) e.description = 'Write a short description (at least 10 characters)';
+  if (f.format === 'bin') {
+    const p = num(f.price);
+    if (!(p >= 0.99)) e.price = 'Enter a price of at least $0.99';
+    if (p > 250000) e.price = 'That’s above the maximum price';
+    if (f.acceptOffers) {
+      const aa = f.autoAccept ? num(f.autoAccept) : 0;
+      const ad = f.autoDecline ? num(f.autoDecline) : 0;
+      if (f.autoAccept && !(aa > 0 && aa < p)) e.autoAccept = 'Auto-accept must be below your price';
+      if (f.autoDecline && !(ad > 0 && ad < p)) e.autoDecline = 'Auto-decline must be below your price';
+      if (aa && ad && ad >= aa) e.autoDecline = 'Auto-decline must be lower than auto-accept';
+    }
+  } else {
+    const sp = num(f.startPrice);
+    if (!(sp >= 0.99)) e.startPrice = 'Starting bid must be at least $0.99';
+    if (f.reserve) {
+      const rv = num(f.reserve);
+      if (!(rv > sp)) e.reserve = 'Reserve must be higher than the starting bid';
+    }
+    if (!AUCTION_DURATIONS.includes(f.durationMin)) e.durationMin = 'Pick a duration';
+  }
+  if (!f.freeShipping) {
+    const sc = num(f.shippingCost);
+    if (!(sc >= 0) || f.shippingCost.trim() === '') e.shippingCost = 'Enter a shipping cost (or choose free shipping)';
+  }
+  const lim = sellingLimits();
+  const st = useGame.getState();
+  const active = st.listings.filter((l) => l.status === 'active');
+  const activeValue = active.reduce((a, l) => a + l.price, 0);
+  const thisPrice = f.format === 'bin' ? num(f.price) : num(f.startPrice);
+  if (active.length >= lim.items) e.limits = `New-seller limit reached: up to ${lim.items} active listings. Sell a few items to raise your limits.`;
+  else if (activeValue + (thisPrice || 0) > lim.amount) e.limits = `This would exceed your selling limit of ${money(lim.amount)} in active listings.`;
+  return e;
+}
+
+function truthFor(f: SellForm): Truth {
+  const inv = f.invId ? useGame.getState().inventory.find((i) => i.id === f.invId) : null;
+  if (inv) return { condition: inv.condition, scam: inv.scam, missing: [...inv.missing], mistaken: false, wrongItemId: inv.wrongItemId, broken: inv.broken };
+  const c = f.condition as Condition;
+  return { condition: c, scam: null, missing: [], mistaken: false, wrongItemId: null, broken: c === 'PARTS' };
+}
+
+export function createListing(f: SellForm, draftId?: string): { ok: boolean; id?: string; errors?: SellErrors } {
+  const errors = validateSellForm(f);
+  if (Object.keys(errors).length) return { ok: false, errors };
+  const now = simNow();
+  const item = getItem(f.itemId!);
+  const isBin = f.format === 'bin';
+  const price = round2(isBin ? num(f.price) : num(f.startPrice));
+  let id = '';
+  const r = new Rng(hashInts(WORLD_SEED, Math.floor(now), hashStr(f.title)));
+  useGame.setState((s) => {
+    s.counters.listing += 1;
+    id = `u${s.counters.listing}`;
+    const L: UserListing = {
+      id,
+      kind: 'user',
+      slot: -1,
+      gen: 0,
+      itemId: item.id,
+      sellerId: ME,
+      title: f.title.trim(),
+      condition: f.condition as Condition,
+      format: f.format,
+      acceptsOffers: isBin && f.acceptOffers,
+      price,
+      wasPrice: 0,
+      reserve: !isBin && f.reserve ? round2(num(f.reserve)) : 0,
+      shipping: f.freeShipping ? 0 : round2(num(f.shippingCost)),
+      speed: 'standard',
+      handlingMin: f.handlingMin,
+      returns: f.returns,
+      start: now,
+      end: isBin ? now + BIN_DURATION_DAYS * DAY : now + f.durationMin * MIN,
+      photos: f.photoIds.length,
+      stockPhoto: f.photoIds.length === 0,
+      promoted: f.promote,
+      promoRate: f.promote ? f.promoRate : 0,
+      refurbished: false,
+      watchersBase: 0,
+      viewsBase: 0,
+      truth: truthFor(f),
+      disclosed: [],
+      soldAt: null,
+      soldPrice: 0,
+      floor: isBin && f.autoDecline ? round2(num(f.autoDecline)) : 0,
+      descSeed: r.int(0, 2 ** 30),
+      bidSeed: r.int(0, 2 ** 30),
+      vague: f.description.trim().length < 40,
+      status: 'active',
+      description: f.description.trim(),
+      specifics: f.specifics.filter(([k, v]) => k.trim() && v.trim()),
+      photoIds: [...f.photoIds],
+      autoAccept: isBin && f.acceptOffers && f.autoAccept ? round2(num(f.autoAccept)) : 0,
+      autoDecline: isBin && f.acceptOffers && f.autoDecline ? round2(num(f.autoDecline)) : 0,
+      invId: f.invId,
+      views: 0,
+      watchers: 0,
+      watcherIds: [],
+      createdAt: now,
+      durationMin: isBin ? BIN_DURATION_DAYS * 1440 : f.durationMin,
+      soldTo: null,
+      bids: [],
+      categoryId: f.categoryId || item.categoryId,
+      lastBotCheck: now,
+      priceHistory: [{ t: now, price }],
+      closet: !f.invId,
+    };
+    s.listings.unshift(L);
+    if (f.invId) {
+      const inv = s.inventory.find((i) => i.id === f.invId);
+      if (inv) inv.listingId = id;
+    }
+    if (draftId) s.drafts = s.drafts.filter((d) => d.id !== draftId);
+  });
+  return { ok: true, id };
+}
+
+export function saveDraft(f: SellForm, draftId?: string): string {
+  const now = simNow();
+  const id = draftId ?? nextId('d');
+  useGame.setState((s) => {
+    const ex = s.drafts.find((d) => d.id === id);
+    if (ex) {
+      ex.data = JSON.parse(JSON.stringify(f));
+      ex.updatedAt = now;
+    } else s.drafts.unshift({ id, updatedAt: now, data: JSON.parse(JSON.stringify(f)) });
+  });
+  return id;
+}
+
+export function deleteDraft(id: string): void {
+  useGame.setState((s) => {
+    s.drafts = s.drafts.filter((d) => d.id !== id);
+  });
+}
+
+export function endListing(id: string): { ok: boolean; error?: string } {
+  const L = useGame.getState().listings.find((l) => l.id === id);
+  if (!L || L.status !== 'active') return { ok: false, error: 'Listing is not active.' };
+  if (L.format === 'auction' && L.bids.some((b) => b.t <= simNow())) return { ok: false, error: 'You can’t end an auction early once it has bids.' };
+  useGame.setState((s) => {
+    const x = s.listings.find((l) => l.id === id)!;
+    x.status = 'ended';
+    x.end = simNow();
+    for (const o of s.botOffers) if (o.listingId === id && (o.status === 'pending' || o.status === 'countered')) o.status = 'expired';
+    if (x.invId) {
+      const inv = s.inventory.find((i) => i.id === x.invId);
+      if (inv) inv.listingId = undefined;
+    }
+  });
+  toast('Listing ended', L.title);
+  return { ok: true };
+}
+
+export function revisePrice(id: string, newPrice: number): { ok: boolean; error?: string } {
+  const L = useGame.getState().listings.find((l) => l.id === id);
+  if (!L || L.status !== 'active' || L.format !== 'bin') return { ok: false, error: 'Only active Buy It Now listings can be revised.' };
+  newPrice = round2(newPrice);
+  if (!(newPrice >= 0.99)) return { ok: false, error: 'Enter a valid price.' };
+  const now = simNow();
+  useGame.setState((s) => {
+    const x = s.listings.find((l) => l.id === id)!;
+    x.price = newPrice;
+    x.priceHistory.push({ t: now, price: newPrice });
+    if (x.autoAccept >= newPrice) x.autoAccept = 0;
+    if (x.autoDecline >= newPrice) x.autoDecline = 0;
+  });
+  return { ok: true };
+}
+
+export function togglePromote(id: string, rate?: number): void {
+  useGame.setState((s) => {
+    const x = s.listings.find((l) => l.id === id);
+    if (!x || x.status !== 'active') return;
+    if (rate !== undefined) {
+      x.promoted = rate > 0;
+      x.promoRate = rate;
+    } else {
+      x.promoted = !x.promoted;
+      x.promoRate = x.promoted ? x.promoRate || 4 : 0;
+    }
+  });
+}
+
+export function sendOfferToWatchers(id: string, price: number): { ok: boolean; error?: string } {
+  const now = simNow();
+  const L = useGame.getState().listings.find((l) => l.id === id);
+  if (!L || L.status !== 'active' || L.format !== 'bin') return { ok: false, error: 'Only active Buy It Now listings.' };
+  if (!L.watcherIds.length) return { ok: false, error: 'No one is watching this item yet.' };
+  if (L.watcherOffer && !L.watcherOffer.decided && L.watcherOffer.expiresAt > now) return { ok: false, error: 'You already have an offer out to watchers.' };
+  price = round2(price);
+  if (!(price < L.price)) return { ok: false, error: 'Your offer must be lower than the current price.' };
+  if (price < L.price * 0.5) return { ok: false, error: 'That discount is too steep (max 50% off).' };
+  useGame.setState((s) => {
+    const x = s.listings.find((l) => l.id === id)!;
+    x.watcherOffer = { price, sentAt: now, expiresAt: now + 20 * MIN, decided: false };
+  });
+  toast('Offer sent to watchers', `${L.watcherIds.length} watcher${L.watcherIds.length > 1 ? 's' : ''} received your offer of ${money(price)}.`, 'success');
+  return { ok: true };
+}
+
+/* ───────────────────────── questions & offers from bots ───────────────────────── */
+
+export function answerQuestion(qid: string, text: string): void {
+  const now = simNow();
+  const q = useGame.getState().questions.find((x) => x.id === qid);
+  if (!q || !text.trim()) return;
+  useGame.setState((s) => {
+    const x = s.questions.find((y) => y.id === qid)!;
+    x.answer = text.trim().slice(0, 600);
+    x.answeredAt = now;
+  });
+}
+
+export function acceptBotOffer(id: string): { ok: boolean; error?: string } {
+  const st = useGame.getState();
+  const o = st.botOffers.find((x) => x.id === id);
+  if (!o || (o.status !== 'pending' && o.status !== 'countered')) return { ok: false, error: 'This offer is no longer available.' };
+  const L = st.listings.find((l) => l.id === o.listingId);
+  if (!L || L.status !== 'active') return { ok: false, error: 'Listing is no longer active.' };
+  useGame.setState((s) => {
+    const x = s.botOffers.find((y) => y.id === id)!;
+    x.status = 'accepted';
+  });
+  createSale(L.id, o.botId, o.amount, 'offer', simNow());
+  return { ok: true };
+}
+
+export function declineBotOffer(id: string): void {
+  useGame.setState((s) => {
+    const o = s.botOffers.find((x) => x.id === id);
+    if (o && (o.status === 'pending' || o.status === 'countered')) o.status = 'declined';
+  });
+}
+
+export function counterBotOffer(id: string, amount: number): { ok: boolean; error?: string } {
+  const st = useGame.getState();
+  const o = st.botOffers.find((x) => x.id === id);
+  if (!o || o.status !== 'pending') return { ok: false, error: 'This offer can’t be countered.' };
+  const L = st.listings.find((l) => l.id === o.listingId);
+  if (!L) return { ok: false, error: 'Listing not found.' };
+  amount = round2(amount);
+  if (!(amount > o.amount)) return { ok: false, error: 'Your counteroffer must be higher than their offer.' };
+  if (amount > L.price) return { ok: false, error: 'Your counteroffer can’t be above your listing price.' };
+  const b = getBot(o.botId);
+  const now = simNow();
+  useGame.setState((s) => {
+    const x = s.botOffers.find((y) => y.id === id)!;
+    x.status = 'countered';
+    x.counter = amount;
+    x.respondAt = now + Math.max(5000, (b?.replyMins ?? 1) * 0.4 * MIN);
+    x.expiresAt = now + 30 * MIN;
+  });
+  return { ok: true };
+}
+
+/* ───────────────────────── shipping my sales ───────────────────────── */
+
+export function labelCostFor(saleId: string): number {
+  const st = useGame.getState();
+  const sale = st.sales.find((x) => x.id === saleId);
+  if (!sale) return 0;
+  const item = getItem(sale.itemId);
+  return postageCost(item, distanceKm(sale.from, sale.to));
+}
+
+export function shipSale(saleId: string): { ok: boolean; error?: string } {
+  const now = simNow();
+  const st = useGame.getState();
+  const sale = st.sales.find((x) => x.id === saleId);
+  if (!sale || sale.status !== 'awaiting_shipment') return { ok: false, error: 'This order can’t be shipped.' };
+  const L = st.listings.find((l) => l.id === sale.listingId);
+  const item = getItem(sale.itemId);
+  const label = labelCostFor(saleId);
+  const plan = planShipment({
+    seed: sale.id,
+    placedAt: now,
+    handlingMin: 0,
+    speed: L?.speed ?? 'standard',
+    item,
+    from: sale.from,
+    to: sale.to,
+    auth: false,
+  });
+  const late = now > sale.shipBy;
+  useGame.setState((s) => {
+    const x = s.sales.find((y) => y.id === saleId)!;
+    x.status = 'shipped';
+    x.shippedAt = now;
+    x.deliverAt = plan.timeline.delivered;
+    x.carrier = plan.carrier;
+    x.tracking = plan.tracking;
+    x.label = label;
+    if (late) {
+      x.late = true;
+      s.stats.lateShipments += 1;
+    }
+  });
+  addLedger('label', -label, `Shipping label · ${sale.title}`, sale.id);
+  toast('Label printed & shipped', `${plan.carrier} · tracking ${plan.tracking}`, 'success');
+  return { ok: true };
+}
+
+export function leaveBuyerFeedback(saleId: string): void {
+  const st = useGame.getState();
+  const sale = st.sales.find((x) => x.id === saleId);
+  if (!sale || sale.feedbackLeft) return;
+  const now = simNow();
+  const fb: FeedbackEntry = {
+    id: `fb${now.toString(36)}${Math.floor(Math.random() * 999)}`,
+    t: now,
+    from: ME,
+    to: sale.buyerId,
+    role: 'buyer',
+    rating: 'positive',
+    comment: feedbackComment('positive', 'buyer', hashStr(sale.id)),
+    title: sale.title,
+    price: sale.price,
+  };
+  useGame.setState((s) => {
+    s.feedback.unshift(fb);
+    const x = s.sales.find((y) => y.id === saleId)!;
+    x.feedbackLeft = true;
+  });
+  toast('Feedback left', 'Thanks for keeping the community friendly.', 'success');
+}
+
+export function conditionSummary(c: Condition): string {
+  return CONDITION_LABEL[c];
+}
+
+/** Bot buyer says hi after paying. */
+export function buyerPaidMessage(botId: string, title: string, seed: number): void {
+  const r = new Rng(hashInts(WORLD_SEED, seed, gameSalt(), 0x9a1d));
+  if (!r.chance(0.5)) return;
+  botMessage(
+    botId,
+    r.pick(['Just paid! Looking forward to it.', 'Payment sent — please ship soon, thanks!', 'Paid. Excited for this one!', 'Hi! Paid already. Can you pack it well please?']),
+    undefined,
+    `Sold: ${title}`,
+  );
+}
+
+export { notify };

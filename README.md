@@ -1,0 +1,254 @@
+# BotBay
+
+**A single-player online marketplace simulator where every other buyer and seller is a bot.**
+
+You start with $1,000 of fake money and a closet of things to sell. You can buy, bid, haggle, flip, unbox in 3D and dodge the scammers. More than 2,000 bots run 30,000+ live listings around you. They price items with a real market model, bid against you (snipers included), answer your messages in character, buy what you list when the price is right, and sometimes try to rip you off.
+
+> ⚠️ **BotBay is a simulation.** All money is fake and nothing is ever bought, charged or shipped. Its checkout is clearly labelled as fake and must never be given real personal or card details. BotBay is an original project. It is not affiliated with any real marketplace, and the brands and products in it are fictional.
+
+---
+
+## Quick start
+
+Requires Node 20+.
+
+```bash
+npm install
+npm run dev          # http://localhost:5173
+```
+
+| Command                 | What it does                                                                 |
+| ----------------------- | ---------------------------------------------------------------------------- |
+| `npm run dev`           | Vite dev server with hot reload                                              |
+| `npm run build`         | Type-check both projects, then build the production bundle into `dist/`      |
+| `npm run preview`       | Serve the production build                                                   |
+| `npm test`              | Unit tests (Vitest): catalog, world, search speed, sim engine, help articles |
+| `npm run e2e`           | Playwright end-to-end suite against the production build (desktop + phone)   |
+| `npm run e2e:desktop`   | The same, desktop project only                                               |
+| `npm run check`         | Prettier check + type-check + unit tests                                     |
+| `npm run catalog:stats` | Print catalog size and generation time                                       |
+
+The E2E suite builds the app and serves it on port 4173. Headless Chromium gets WebGL from SwiftShader, so the 3D renderer and the unboxing run in CI too. Every test starts a brand-new game in a fresh browser context. All requests that leave `localhost` are recorded and then blocked, so the runs are hermetic.
+
+---
+
+## Privacy and safety
+
+- **No form data ever leaves the browser.** There are no analytics, no logging and no backend. The game is saved only in this browser's IndexedDB.
+- **The checkout is visibly fake.** A banner stays at the top of the cart and checkout: _"⚠️ SIMULATION. This is a fake checkout. Do NOT enter real personal or card information. Nothing is charged or sent anywhere."_ A shorter warning sits next to the card fields.
+- **Card numbers are never stored.** "Save these details for next time?" keeps only the address, name on card, expiry, brand and the last four digits (shown as •••• 4242). The full number and the CVV are never stored. Settings → **Forget saved details** removes the saved details, and they are always left out of a backup download.
+- **The email code is fake.** No email is ever sent, and any 5 digits pass.
+- **Photos.** Stock photos can come from Wikimedia Commons. Only a category search term is ever sent (for example, "headphones"), never anything about the player. Settings → Product photos → **3D studio renders only** turns this off completely. The E2E checkout test checks that no request carries form data and that Wikimedia is the only outside host contacted.
+- **Real trademarks are avoided.** Brand names, logos and product names are made up.
+
+---
+
+## How to play
+
+1. **Buy.** Search or browse, then use Buy It Now, add to cart, make an offer or bid in an auction (proxy bids, live countdowns, bot snipers). Check out with the built-in test data: card `4242 4242 4242 4242`, any future expiry, any CVV.
+2. **Wait for shipping.** It takes 2–15 real minutes at 1× speed. Settings → Simulation clock lets you speed up to 30× or skip ahead.
+3. **Unbox** the package in 3D. Peel the tape, open the flaps, pull out the packing, lift the item out, then inspect it under a flashlight.
+4. **Keep it or return it.** If the item isn't what the listing promised, open a case. Bots answer in character, and the BotBay Guarantee reviews the hidden truth.
+5. **Flip it.** From your Inventory, "Sell this item" fills in the listing form for you, including studio photos of the item's true condition. Price it with the suggested-price panel and comps, review it, then post it. Bots buy when your price is below what they're willing to pay.
+
+Keyboard: press `?` anywhere for the shortcuts. `/` focuses search, `g` then `c` opens the cart, and so on.
+
+---
+
+## Architecture
+
+```
+src/
+  catalog/      procedural catalog: 19 top / 92 leaf categories, 16,129 item types
+  lib/          seeded RNG + hashing, IndexedDB persistence
+  bots/         2,400 bots: identities, personalities, avatars, templates, behaviour ("brain")
+  sim/          the world (37,000 listing slots), auctions, market helpers, the event engine
+  pricing/      market value, condition multipliers, sold-price history, listing valuation, deals
+  search/       inverted text index with typo tolerance, filters, facets, sorting
+  sell/         the player's listing form → listings, drafts, validation
+  checkout/     card/email validation, orders, the saved-details store
+  shipping/     carriers, ETAs, routes and the tracking timeline
+  returns/      cases, the Guarantee's decisions, return labels
+  inventory/    the player's items, true condition, the starting closet
+  economy/      fees (13% FVF + promoted), net worth, stats, achievements, seller levels
+  images/       Wikimedia lookup + cache, photo descriptors (web photo or studio render)
+  models3d/     procedural PBR models for every item family, with condition wear
+  render/       offscreen studio renderer (photos), GTAO ambient occlusion, render queue
+  unboxing3d/   the 3D unboxing: packaging, contents, director, animation, audio, particles
+  store/        Zustand game store, persistent save, the sim clock, live (non-saved) state
+  ui/           React pages, layout and components
+```
+
+**A deterministic world.** Everything that isn't the player's own state comes from one seed: the catalog, the bots, every listing in every slot and generation, bids, sold-price history and the bots' feedback. A listing slot turns over when its listing sells or ends, and the next generation is computed from `(seed, slot, generation)`. So 37,000 slots need no storage, a reload shows the same market, and only the player's choices are saved.
+
+**The sim clock.** Sim time runs at 1×–30× real time, and you can skip ahead. The engine processes scheduled events (shipping steps, auction ends, bot offers and replies, case steps, bots buying your listings) on every tick and when the tab regains focus, so time passes correctly while the tab is closed.
+
+**The pricing engine.** Every listing, the player's included, gets a value. It starts from the item type's market value and condition multiplier, then adjusts for recent sold comps, title and description keywords ("sealed", "tested", "cracked", "no cable", "READ"…), photo count, seller feedback, shipping cost, returns, demand and the time of listing. Each bot applies its own willingness-to-pay with personality noise. That one engine drives bot bids, offers, counteroffers, purchases of your listings and the suggested-price panel.
+
+**Search.** An inverted index over titles and specifics with fuzzy matching ("did you mean…") and facet counts per item type. It answers queries over 30k+ listings in well under 100 ms; a unit test checks this. Results are virtualised.
+
+**3D.** Item models are built procedurally from parametric "families" (phones, headphones, sneakers, guitars, watches, cards…). They use PBR materials and wear that matches the item's true condition, and new items get film. Photos are rendered offscreen in a studio scene: a cyclorama, soft shadows, a local `RoomEnvironment` for image-based lighting (no HDRI downloads) and GTAO ambient occlusion. Photos are cached in IndexedDB. The unboxing is a React Three Fiber scene whose box size comes from the item's real dimensions plus padding. Its packaging depends on the seller and condition (retail box inside a shipper, reused box with old labels, crushed box with too much tape), and its sounds are synthesised with Web Audio. Ambient occlusion is skipped on software GL so slow machines stay smooth.
+
+---
+
+## Feature map
+
+Each spec item and the files that implement it.
+
+### §0 Tech
+
+| Feature                                                                  | Where                                                                         |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| Vite + React + TypeScript, Tailwind v4                                   | `vite.config.ts`, `src/index.css`, `tsconfig.*.json`                          |
+| Zustand store, IndexedDB save (older saves are merged over new defaults) | `src/store/game.ts`, `src/lib/persist.ts`                                     |
+| Seeded RNG                                                               | `src/lib/rng.ts`                                                              |
+| Simulation clock (speed, skip ahead)                                     | `src/store/clock.ts`, `src/sim/engine.ts`, `src/ui/pages/my/SettingsPage.tsx` |
+| Code splitting, lazy 3D                                                  | `src/App.tsx`, `src/render/renderService.ts`, `src/ui/pages/UnboxPage.tsx`    |
+
+### §1 Catalog
+
+| Feature                                          | Where                                                  |
+| ------------------------------------------------ | ------------------------------------------------------ |
+| 16,129 item types with specifics, sizes, colours | `src/catalog/generator.ts`, `taxonomy.ts`, `colors.ts` |
+| 30,000+ live listings                            | `src/sim/world.ts` (`SLOT_COUNT`)                      |
+| Size/determinism tests                           | `src/catalog/catalog.test.ts`, `src/sim/world.test.ts` |
+
+### §2 Images and 3D
+
+| Feature                                                | Where                                                                                |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| Wikimedia stock photos with studio-render fallback     | `src/images/webImages.ts`, `src/images/photos.ts`, `src/ui/components/ItemImage.tsx` |
+| Gallery: thumbnails, hover zoom, lightbox, keyboard    | `src/ui/components/Gallery.tsx`                                                      |
+| Procedural PBR models with condition wear and film     | `src/models3d/` (`kit.ts`, `builders/*`)                                             |
+| Studio renderer: soft shadows, environment light, GTAO | `src/render/renderCore.ts`, `src/render/ao.ts`                                       |
+
+### §3 Marketplace
+
+| Feature                                                                                                                                                                                                              | Where                                                                                                                 |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Home: hero carousel, Daily Deals, Trending, Recently viewed, Based on your watchlist, category tiles, Certified refurbished, Collectibles & Authenticity                                                             | `src/ui/pages/Home.tsx`, `src/ui/components/HeroCarousel.tsx`, `Rail.tsx`                                             |
+| Daily Deals (seller-run sales + under-market picks)                                                                                                                                                                  | `src/pricing/deals.ts`, `src/ui/pages/DealsPage.tsx`                                                                  |
+| Search bar: live autocomplete, typo tolerance, recent searches, search in category                                                                                                                                   | `src/ui/layout/SearchBar.tsx`, `src/search/textIndex.ts`                                                              |
+| Filters (category, price, condition, format, location, shipping, returns, seller rating, Top Rated, sold, on sale, refurbished, Authenticity Guarantee, item specifics), sorts, list/grid, pagination, sponsored tag | `src/ui/pages/SearchPage.tsx`, `src/search/query.ts`, `src/ui/searchUrl.ts`                                           |
+| Saved searches with new-listing alerts                                                                                                                                                                               | `src/ui/pages/my/Saved.tsx`, `src/sim/engine.ts`                                                                      |
+| Listing page: gallery, condition, price, shipping + ETA, returns, specifics, description, seller card, watch, share, report                                                                                          | `src/ui/pages/ListingPage.tsx`, `src/ui/pages/listing/*`                                                              |
+| Buy It Now, cart, Make Offer (accept/decline/counter), auctions with proxy bids, bid history, reserve, snipers                                                                                                       | `src/ui/pages/listing/BuyBox.tsx`, `OfferModal.tsx`, `BidHistoryModal.tsx`, `src/sim/auction.ts`, `src/bots/brain.ts` |
+| Similar / Sponsored / People also viewed rails                                                                                                                                                                       | `src/ui/pages/ListingPage.tsx`                                                                                        |
+| Price history chart: 30d/90d/1y, per-condition lines, average, low–high band, tooltips, live updates                                                                                                                 | `src/ui/components/PriceChart.tsx`, `src/pricing/history.ts`                                                          |
+| My BotBay: summary, purchases, bids & offers, watchlist, saved searches & sellers, recently viewed, messages, notifications, feedback, wallet & ledger, stats, settings                                              | `src/ui/pages/my/*`                                                                                                   |
+| Seller Hub: orders, active/unsold/drafts, views & watchers, offers, buyer questions, earnings chart, sell-through, promoted listings, performance, product research                                                  | `src/ui/pages/seller/*`                                                                                               |
+| Trust: feedback (ratings, stars, comments), Money Back Guarantee, Authenticity Guarantee, seller levels                                                                                                              | `src/returns/cases.ts`, `src/ui/pages/CasePage.tsx`, `src/ui/pages/AuthCenter.tsx`, `src/economy/economy.ts`          |
+
+### §4 Selling
+
+| Feature                                                                                                                                      | Where                                                      |
+| -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Step-by-step form; "Review listing" dialog, then Post                                                                                        | `src/ui/pages/SellPage.tsx`, `src/sell/sell.ts`            |
+| Photos: picker (multiple), drag to reorder, cover, delete, IndexedDB blobs, studio photos                                                    | `src/ui/pages/sell/PhotoManager.tsx`, `src/lib/persist.ts` |
+| Title suggestions, category, the six conditions, specifics, BIN/offers/auction, suggested price + comps + chart, shipping, returns, promoted | `src/ui/pages/SellPage.tsx`, `src/pricing/engine.ts`       |
+| BotCheck ("I'm not a bot" with an image challenge) before the first listing                                                                  | `src/ui/components/BotCheck.tsx`                           |
+| Drafts                                                                                                                                       | `src/sell/sell.ts`, `src/ui/pages/seller/Drafts.tsx`       |
+
+### §5 Bots
+
+| Feature                                                                                                  | Where                                                                                         |
+| -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| 2,400 bots: names, generated avatars, locations, join dates, 9 personalities                             | `src/bots/botGen.ts`, `src/bots/avatar.ts`, `src/bots/locations.ts`                           |
+| Public profiles: bio, feedback, searchable/filterable items, items sold, store categories, contact, save | `src/ui/pages/ProfilePage.tsx`, `src/ui/pages/profile/SellerItems.tsx`, `src/bots/profile.ts` |
+| Pricing intelligence and willingness-to-pay                                                              | `src/pricing/engine.ts`, `src/pricing/market.ts`                                              |
+| Bots buy your listings, make offers, counter, ask questions, leave feedback; trade among themselves      | `src/bots/brain.ts`, `src/sim/engine.ts`, `src/sim/world.ts`                                  |
+| Varied message and description templates (typos, formal, emoji)                                          | `src/bots/templates.ts`                                                                       |
+
+### §6 Checkout
+
+| Feature                                                                            | Where                                                                  |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Banner, card-side warning, validation (Luhn, expiry, CVV, email), 4242 placeholder | `src/ui/pages/CheckoutPage.tsx`, `src/checkout/checkout.ts`            |
+| Save details / Autofill (•••• 4242) / Forget saved details                         | `src/checkout/checkout.ts`, `src/ui/pages/my/SettingsPage.tsx`         |
+| 5-digit email code: separate boxes, auto-advance, paste, resend cooldown           | `src/ui/components/CodeInput.tsx`, `src/ui/pages/CheckoutPage.tsx`     |
+| Place order → 2–4 s processing → SVG checkmark + confetti → confirmation           | `src/ui/components/Confetti.tsx`, `src/ui/pages/OrderConfirmation.tsx` |
+
+### §7 Shipping
+
+| Feature                                                                  | Where                                                                                                                 |
+| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| ETA from seller location, handling, speed and size                       | `src/shipping/shipping.ts`, `src/shipping/geoData.ts`                                                                 |
+| Tracking timeline, live countdown, animated route map                    | `src/ui/pages/OrderPage.tsx`, `src/ui/components/TrackingMap.tsx`, `src/shipping/route.ts`, `src/shipping/tracker.ts` |
+| Notifications on each step; "📦 Your package has arrived! Unbox it now." | `src/sim/engine.ts`, `src/ui/layout/Toaster.tsx`                                                                      |
+
+### §8 Unboxing
+
+| Feature                                                                                                                 | Where                                                                         |
+| ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Box sized from the item's dimensions; packaging by condition and seller                                                 | `src/unboxing3d/packaging.ts`, `src/unboxing3d/contents.ts`                   |
+| Corrugated texture, shipping label with your fake address and barcode                                                   | `src/unboxing3d/textures.ts`                                                  |
+| Peel tape, open flaps, remove packing (particles), lift item, retail box and film, inspection turntable with flashlight | `src/unboxing3d/director.ts`, `animator.ts`, `particles.ts`, `UnboxStage.tsx` |
+| Web Audio sounds, mute, skip animation                                                                                  | `src/unboxing3d/audio.ts`, `src/ui/pages/UnboxPage.tsx`                       |
+
+### §9 Scams
+
+| Feature                                                                                   | Where                                                                  |
+| ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Hidden truth per listing; scam odds from price, account age, photos, wording, personality | `src/sim/world.ts`, `src/sim/types.ts`                                 |
+| Outcomes: bricks, empty box, knockoff, printout, wrong model, downgrade, honest mistakes  | `src/unboxing3d/contents.ts`, `src/inventory/inventory.ts`             |
+| Subtle warning signs and reports                                                          | `src/ui/pages/ListingPage.tsx`, `src/ui/pages/listing/ReportModal.tsx` |
+
+### §10 After delivery
+
+| Feature                                                                                                                                                                                       | Where                                                                          |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Return / report a problem with reasons, screenshots taken during the 3D inspection (camera button or `P`), bot replies, escalate to the Guarantee, false-claim penalty, timed return shipping | `src/ui/pages/ReturnPage.tsx`, `src/ui/pages/CasePage.tsx`, `src/returns/*`    |
+| Confirm & keep → Inventory with the true condition                                                                                                                                            | `src/inventory/inventory.ts`, `src/ui/pages/my/Inventory.tsx`                  |
+| Resell with pre-filled form and studio photos; claims against you if you overstate                                                                                                            | `src/inventory/inventory.ts`, `src/ui/pages/SellPage.tsx`, `src/sim/engine.ts` |
+| Feedback for each order                                                                                                                                                                       | `src/ui/pages/OrderPage.tsx`, `src/ui/pages/my/Feedback.tsx`                   |
+
+### §11 Economy
+
+| Feature                                                                                                | Where                                                      |
+| ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| $1,000 start, 13% final value fee, promoted fee, net earnings                                          | `src/economy/economy.ts`, `src/ui/pages/my/WalletPage.tsx` |
+| Stats: P/L over time (from your day-one net worth), best flips, scams avoided/fallen for, seller level | `src/ui/pages/my/Stats.tsx`, `src/economy/economy.ts`      |
+| 20 achievements                                                                                        | `src/economy/economy.ts`                                   |
+
+### §12 Polish
+
+| Feature                                                             | Where                                                                                    |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Responsive layout, mobile menu and filter drawers                   | `src/ui/layout/Header.tsx`, `src/ui/pages/SearchPage.tsx`                                |
+| Light/dark theme with accessible contrast tokens                    | `src/index.css`                                                                          |
+| Skeleton loaders, toasts, micro-interactions                        | `src/ui/components/PageSkeleton.tsx`, `src/ui/layout/Toaster.tsx`                        |
+| Keyboard navigation, skip link, shortcuts (`?`)                     | `src/ui/components/ShortcutsLayer.tsx`, `src/ui/layout/Layout.tsx`                       |
+| Footer + help pages written for the simulation, on-device assistant | `src/ui/layout/Footer.tsx`, `src/ui/pages/HelpPage.tsx`, `src/ui/pages/help/articles.ts` |
+| Virtualised results; search < 100 ms                                | `src/ui/pages/SearchPage.tsx`, `src/search/search.test.ts`                               |
+
+---
+
+## Testing
+
+- **Unit tests** (`npm test`) cover:
+  - catalog size and determinism;
+  - world size and proxy-bidding rules;
+  - search speed and typo tolerance;
+  - the sim engine end to end: buy → ship → unbox → keep → resell, claims, auctions, offers, messages, reports, and bots buying player listings;
+  - the help articles.
+- **End-to-end tests** (`npm run e2e`) cover:
+  - the first visit;
+  - every route;
+  - the home carousel and sections;
+  - search: autocomplete, typos, filters, sorts, views, sponsored results, saved searches;
+  - the listing page: gallery, chart, watchlist, offers, auctions;
+  - the fake checkout end to end, including save/autofill/forget and a network audit;
+  - the cart;
+  - the wallet limit;
+  - selling: BotCheck, fees, review, sale, shipping, drafts;
+  - after a purchase: tracking, delivery, 3D unboxing, keep, resell, returns and cases;
+  - help and settings: theme, speed, backup, erase;
+  - phone layouts.
+- **Accessibility** (`tests/e2e/a11y.spec.ts`) runs axe-core with the WCAG 2.1 A/AA rules on every route in both light and dark mode. This includes forms in their error states.
+
+## Design notes
+
+- **Seller-run sales.** A few trusted bot sellers mark items down for a while. Their "Was $X" prices feed Daily Deals and the **On sale** filter, which keeps deals realistic without making honest sellers cheap.
+- **Profit starts at zero.** Net worth includes the closet you start with. Profit is measured from your day-one net worth, so owning the closet is never counted as a gain.
+- **Honest photos.** "Photograph your item" (automatic when you list from your inventory) renders the item in its true condition. Overstating the condition in your listing leads to bots filing not-as-described claims.
+- **No external 3D assets.** Models, textures, the environment lighting and the sounds are all generated at runtime. The only optional network use is the Wikimedia photo lookup.
