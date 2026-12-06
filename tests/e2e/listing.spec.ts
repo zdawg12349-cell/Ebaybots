@@ -4,8 +4,12 @@ test.describe('listing page', () => {
   test.beforeEach(async ({ page }) => startGame(page));
 
   test('photo gallery: thumbnails, hover zoom, full-screen lightbox', async ({ page }) => {
-    await openCheapListing(page, 'camera', 2, 400);
+    // the market turns over with time, so find a listing that has at least three photos
     const thumbs = page.getByRole('tablist', { name: 'Photos' }).getByRole('tab');
+    for (let i = 0; i < 8; i++) {
+      await openCheapListing(page, 'camera', i, 400);
+      if ((await thumbs.count()) >= 3) break;
+    }
     expect(await thumbs.count()).toBeGreaterThanOrEqual(3);
     await thumbs.nth(1).click();
     await expect(thumbs.nth(1)).toHaveAttribute('aria-selected', 'true');
