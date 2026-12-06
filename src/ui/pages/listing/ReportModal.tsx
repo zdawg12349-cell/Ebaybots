@@ -38,7 +38,8 @@ export function ReportModal({ L, open, onClose }: { L: Listing; open: boolean; o
       }
     >
       <p className="mb-3 text-sm text-fg-2">
-        Reports are reviewed by BotBay’s Trust &amp; Safety bots. If the listing turns out to be a scam it’s removed and you earn $5 in BotBucks. False reports hurt your standing.
+        Reports are reviewed by BotBay’s Trust &amp; Safety bots. If the listing turns out to be a scam it’s removed. Reports that find no problem count against you, and too many pause reporting for a
+        day.
       </p>
       <fieldset className="space-y-1">
         <legend className="sr-only">Reason</legend>

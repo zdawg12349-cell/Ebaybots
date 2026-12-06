@@ -86,7 +86,7 @@ src/
   shipping/     carriers, ETAs, routes and the tracking timeline
   returns/      cases, the Guarantee's decisions, return labels
   inventory/    the player's items, true condition, the starting closet
-  economy/      fees (13% FVF + promoted), net worth, stats, achievements, seller levels
+  economy/      fees (13% FVF), net worth, stats, achievements, seller levels
   images/       Wikimedia lookup + cache, photo descriptors (web photo or studio render)
   models3d/     procedural PBR models for every item family, with condition wear
   render/       offscreen studio renderer (photos), GTAO ambient occlusion, render queue
@@ -97,13 +97,19 @@ src/
 
 **A deterministic world.** Everything that isn't the player's own state comes from one seed: the catalog, the bots, every listing in every slot and generation, bids, sold-price history and the bots' feedback. A listing slot turns over when its listing sells or ends, and the next generation is computed from `(seed, slot, generation)`. So 37,000 slots need no storage, a reload shows the same market, and only the player's choices are saved.
 
-**The sim clock.** Sim time runs at 1×–30× real time, and you can skip ahead. The engine processes scheduled events (shipping steps, auction ends, bot offers and replies, case steps, bots buying your listings) on every tick and when the tab regains focus, so time passes correctly while the tab is closed.
+**The sim clock.** Sim time runs at 1×–30× real time, and you can skip ahead. The engine processes scheduled events (shipping steps, auction ends, bot offers and replies, case steps) on every tick and when the tab regains focus, so the market keeps moving while the tab is closed.
+
+**While you're away, nothing of yours sells.** When the app has been closed for more than a few minutes, your listings pause: their end times, open offers and planned bids move back by the time you were gone. Bots still find your listings, view them and add them to their watchlists. Once you're back, those watchers return over the next few minutes and decide by the usual rules (price against value, photos, returns, your feedback): buy, make an offer, bid or keep watching. A well-priced, wanted item tends to sell quickly after you return; an overpriced one still doesn't.
+
+**Auctions take real time.** Bots arrive over the auction's life, more of them for wanted, cheap or promoted items and toward the end. Most bid in steps and come back minutes or hours later to respond, some leave a hidden maximum, and some snipe in the last seconds. An outbid bot may come back if your bid is still below what the item is worth to it. Deal hunters stop penny auctions from selling for pennies.
+
+**Promotions.** Pay once, through the simulated card checkout, for a $5 Boost (1 day), $10 Spotlight (3 days), $15 Featured (5 days) or $20 Premium (7 days) package on any active listing. Bigger packages bring more buyers, rank higher, and Featured or Premium are pinned in the sponsored spots and the home page. They never make a bot pay more than the item is worth to it.
 
 **The pricing engine.** Every listing, the player's included, gets a value. It starts from the item type's market value and condition multiplier, then adjusts for recent sold comps, title and description keywords ("sealed", "tested", "cracked", "no cable", "READ"…), photo count, seller feedback, shipping cost, returns, demand and the time of listing. Each bot applies its own willingness-to-pay with personality noise. That one engine drives bot bids, offers, counteroffers, purchases of your listings and the suggested-price panel.
 
 **Search.** An inverted index over titles and specifics with fuzzy matching ("did you mean…") and facet counts per item type. It answers queries over 30k+ listings in well under 100 ms; a unit test checks this. Results are virtualised.
 
-**3D.** Item models are built procedurally from parametric "families" (phones, headphones, sneakers, guitars, watches, cards…). They use PBR materials and wear that matches the item's true condition, and new items get film. Photos are rendered offscreen in a studio scene: a cyclorama, soft shadows, a local `RoomEnvironment` for image-based lighting (no HDRI downloads) and GTAO ambient occlusion. Photos are cached in IndexedDB. The unboxing is a React Three Fiber scene whose box size comes from the item's real dimensions plus padding. Its packaging depends on the seller and condition (retail box inside a shipper, reused box with old labels, crushed box with too much tape), and its sounds are synthesised with Web Audio. Ambient occlusion is skipped on software GL so slow machines stay smooth.
+**3D.** Item models are built procedurally from parametric "families" (phones, headphones, sneakers, guitars, watches, cards…). Organic shapes such as mice and controllers are sculpted shells with button seams, wheels and thumbsticks laid onto the surface; bags and consoles are lofted bodies, and a handbag's style (satchel, tote, bucket, clutch, quilted flap with chain, saddle, vanity case) and material (pebbled leather, patent, patterned canvas, woven) follow the model. They use PBR materials and wear that matches the item's true condition, and new items get film. Photos are rendered offscreen in a studio scene: a cyclorama, soft shadows, a local `RoomEnvironment` for image-based lighting (no HDRI downloads) and GTAO ambient occlusion. Photos are cached in IndexedDB. The unboxing is a React Three Fiber scene whose box size comes from the item's real dimensions plus padding. Its packaging depends on the seller and condition (retail box inside a shipper, reused box with old labels, crushed box with too much tape), and its sounds are synthesised with Web Audio. Ambient occlusion is skipped on software GL so slow machines stay smooth.
 
 ---
 
@@ -152,18 +158,20 @@ Each spec item and the files that implement it.
 | Similar / Sponsored / People also viewed rails                                                                                                                                                                       | `src/ui/pages/ListingPage.tsx`                                                                                        |
 | Price history chart: 30d/90d/1y, per-condition lines, average, low–high band, tooltips, live updates                                                                                                                 | `src/ui/components/PriceChart.tsx`, `src/pricing/history.ts`                                                          |
 | My BotBay: summary, purchases, bids & offers, watchlist, saved searches & sellers, recently viewed, messages, notifications, feedback, wallet & ledger, stats, settings                                              | `src/ui/pages/my/*`                                                                                                   |
-| Seller Hub: orders, active/unsold/drafts, views & watchers, offers, buyer questions, earnings chart, sell-through, promoted listings, performance, product research                                                  | `src/ui/pages/seller/*`                                                                                               |
+| Seller Hub: orders, active/unsold/drafts, views & watchers, offers, buyer questions, earnings chart, sell-through, promotions, performance, product research                                                         | `src/ui/pages/seller/*`                                                                                               |
+| Promotion packages ($5 / $10 / $15 / $20) bought through the simulated card checkout                                                                                                                                 | `src/sell/promote.ts`, `src/ui/pages/PromotePage.tsx`                                                                 |
+| Offline: listings pause, bots watch, watchers decide on return; realistic real-time auction bidding                                                                                                                  | `src/bots/brain.ts`, `src/sim/engine.ts`, `src/sim/auctionSim.ts`                                                     |
 | Trust: feedback (ratings, stars, comments), Money Back Guarantee, Authenticity Guarantee, seller levels                                                                                                              | `src/returns/cases.ts`, `src/ui/pages/CasePage.tsx`, `src/ui/pages/AuthCenter.tsx`, `src/economy/economy.ts`          |
 
 ### §4 Selling
 
-| Feature                                                                                                                                      | Where                                                      |
-| -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Step-by-step form; "Review listing" dialog, then Post                                                                                        | `src/ui/pages/SellPage.tsx`, `src/sell/sell.ts`            |
-| Photos: picker (multiple), drag to reorder, cover, delete, IndexedDB blobs, studio photos                                                    | `src/ui/pages/sell/PhotoManager.tsx`, `src/lib/persist.ts` |
-| Title suggestions, category, the six conditions, specifics, BIN/offers/auction, suggested price + comps + chart, shipping, returns, promoted | `src/ui/pages/SellPage.tsx`, `src/pricing/engine.ts`       |
-| BotCheck ("I'm not a bot" with an image challenge) before the first listing                                                                  | `src/ui/components/BotCheck.tsx`                           |
-| Drafts                                                                                                                                       | `src/sell/sell.ts`, `src/ui/pages/seller/Drafts.tsx`       |
+| Feature                                                                                                                                       | Where                                                      |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Step-by-step form; "Review listing" dialog, then Post                                                                                         | `src/ui/pages/SellPage.tsx`, `src/sell/sell.ts`            |
+| Photos: picker (multiple), drag to reorder, cover, delete, IndexedDB blobs, studio photos                                                     | `src/ui/pages/sell/PhotoManager.tsx`, `src/lib/persist.ts` |
+| Title suggestions, category, the six conditions, specifics, BIN/offers/auction, suggested price + comps + chart, shipping, returns, promotion | `src/ui/pages/SellPage.tsx`, `src/pricing/engine.ts`       |
+| BotCheck ("I'm not a bot" with an image challenge) before the first listing                                                                   | `src/ui/components/BotCheck.tsx`                           |
+| Drafts                                                                                                                                        | `src/sell/sell.ts`, `src/ui/pages/seller/Drafts.tsx`       |
 
 ### §5 Bots
 
@@ -222,7 +230,7 @@ Each spec item and the files that implement it.
 
 | Feature                                                                                                | Where                                                      |
 | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| $1,000 start, 13% final value fee, promoted fee, net earnings                                          | `src/economy/economy.ts`, `src/ui/pages/my/WalletPage.tsx` |
+| $1,000 start, 13% final value fee, promotion packages, net earnings                                    | `src/economy/economy.ts`, `src/ui/pages/my/WalletPage.tsx` |
 | Stats: P/L over time (from your day-one net worth), best flips, scams avoided/fallen for, seller level | `src/ui/pages/my/Stats.tsx`, `src/economy/economy.ts`      |
 | 20 achievements                                                                                        | `src/economy/economy.ts`                                   |
 
@@ -247,6 +255,8 @@ Each spec item and the files that implement it.
   - world size and proxy-bidding rules;
   - search speed and typo tolerance;
   - the sim engine end to end: buy → ship → unbox → keep → resell, claims, auctions, offers, messages, reports, and bots buying player listings;
+  - realistic auctions: proxy rules, bots responding over real time rather than instantly, hot auctions drawing more bidders, no penny steals;
+  - selling while offline: nothing sells while you're away, watchers decide when you return, overpriced items still don't sell; promotions (payment, upgrade, expiry, more views);
   - the help articles;
   - save safety: the safety copy, refusing to overwrite a save from a newer version.
 - **End-to-end tests** (`npm run e2e`) cover:
@@ -259,6 +269,7 @@ Each spec item and the files that implement it.
   - the cart;
   - the wallet limit;
   - selling: BotCheck, fees, review, sale, shipping, drafts;
+  - promoting a listing: the four packages, the simulated card checkout with the email code and the checkmark, and that the card number is never stored;
   - after a purchase: tracking, delivery, 3D unboxing, keep, resell, returns and cases;
   - help and settings: theme, speed, backup with photos, restore, erase;
   - typing is never interrupted: pop-ups, checkout, the email code, the sell form, settings and search, each typed slowly across many clock ticks;

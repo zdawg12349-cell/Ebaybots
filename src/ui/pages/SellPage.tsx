@@ -6,7 +6,8 @@ import { getItem, getCategory, getSpecifics, CONDITIONS, CONDITION_LABEL, CONDIT
 import { suggestPrice } from '../../pricing/engine';
 import { postageCost } from '../../shipping/shipping';
 import { sellerFees, sellingLimits, FVF_RATE } from '../../economy/economy';
-import { emptySellForm, validateSellForm, createListing, saveDraft, deleteDraft, AUCTION_DURATIONS, BIN_DURATION_DAYS, type SellErrors } from '../../sell/sell';
+import { emptySellForm, validateSellForm, createListing, saveDraft, deleteDraft, listableBlocker, AUCTION_DURATIONS, BIN_DURATION_DAYS, type SellErrors } from '../../sell/sell';
+import { PROMO_PLANS } from '../../sell/promote';
 import { sellFormFromInventory, fitTitle, scamLabel } from '../../inventory/inventory';
 import { truthPhoto } from '../../images/photos';
 import type { InventoryItem, SellForm } from '../../store/types';
@@ -280,7 +281,7 @@ export default function SellPage() {
   const overstated = cond && inv && CONDITION_RANK[cond] > CONDITION_RANK[inv.condition];
   const priceNum = form.format === 'bin' ? num(form.price) : num(form.startPrice);
   const shipNum = form.freeShipping ? 0 : num(form.shippingCost);
-  const fees = sellerFees(priceNum, shipNum, form.promote ? form.promoRate : 0);
+  const fees = sellerFees(priceNum, shipNum, 0);
   const net = fees.net - label;
   const lim = sellingLimits();
   const activeCount = listings.filter((l) => l.status === 'active').length;
@@ -301,6 +302,8 @@ export default function SellPage() {
   /** Check the form; if it's complete, show the review step, otherwise take the player to the first problem. */
   const review = () => {
     const e = validateSellForm(form);
+    const blocked = listableBlocker(form.invId);
+    if (blocked) e.limits = blocked;
     if (firstListing && !human) e.limits = e.limits ?? 'Please confirm you’re not a bot (BotCheck) before your first listing.';
     setErrors(e);
     const first = Object.keys(e)[0];
@@ -721,30 +724,14 @@ export default function SellPage() {
             </div>
           </Section>
 
-          <Section id="sell-promote" n={10} title="Promoted listing">
-            <Toggle
-              id="sell-promote-t"
-              checked={form.promote}
-              onChange={(v) => set('promote', v)}
-              label={
-                <span className="inline-flex items-center gap-1.5">
-                  <Megaphone size={15} className="text-bb-violet" /> Promote this listing
-                </span>
-              }
-              description="Shows as “Sponsored” in search and on listing pages. You only pay the ad rate if it sells."
-            />
-            {form.promote && (
-              <div className="mt-4">
-                <label className="label" htmlFor="sell-rate">
-                  Ad rate: {form.promoRate}% of the sale price ({money((priceNum * form.promoRate) / 100)})
-                </label>
-                <input id="sell-rate" type="range" min={2} max={15} step={1} value={form.promoRate} onChange={(e) => set('promoRate', Number(e.target.value))} className="w-full accent-bb-violet" />
-                <div className="flex justify-between text-[11px] text-fg-3">
-                  <span>2% · small boost</span>
-                  <span>15% · maximum visibility</span>
-                </div>
-              </div>
-            )}
+          <Section id="sell-promote" n={10} title="Promotion (optional)">
+            <p className="flex items-start gap-2 text-sm text-fg-2">
+              <Megaphone size={16} className="mt-0.5 shrink-0 text-bb-violet" />
+              <span>
+                Want more buyers to see it? Once it’s listed you can buy a promotion package ({PROMO_PLANS.map((p) => money(p.price)).join(', ')}) from the listing page or Seller Hub → Marketing. You
+                pay once, up front; there’s no fee when it sells.
+              </span>
+            </p>
           </Section>
 
           {firstListing && (
@@ -802,12 +789,6 @@ export default function SellPage() {
                 <span>Final value fee ({Math.round(FVF_RATE * 100)}%)</span>
                 <span className="tabular-nums">−{money(fees.fvf)}</span>
               </div>
-              {form.promote && (
-                <div className="flex justify-between text-fg-2">
-                  <span>Promoted ({form.promoRate}%)</span>
-                  <span className="tabular-nums">−{money(fees.promo)}</span>
-                </div>
-              )}
               <div className="flex justify-between text-fg-2">
                 <span>Shipping label (est.)</span>
                 <span className="tabular-nums">−{money(label)}</span>
@@ -893,7 +874,6 @@ export default function SellPage() {
                   : []),
                 ['Shipping', `${form.freeShipping ? 'Free shipping' : `Buyer pays ${money(shipNum)}`} · ships within ${form.handlingMin} min`],
                 ['Returns', form.returns === '30d' ? '30-day returns' : 'No returns'],
-                ['Promoted', form.promote ? `Yes, ${form.promoRate}% ad fee when it sells` : 'No'],
               ] as [string, string][]
             ).map(([k, v]) => (
               <div key={k} className="flex justify-between gap-4 px-4 py-2.5">
@@ -907,12 +887,6 @@ export default function SellPage() {
               <span className="text-fg-2">Final value fee ({Math.round(FVF_RATE * 100)}%)</span>
               <span className="tabular-nums">−{money(fees.fvf)}</span>
             </div>
-            {form.promote && (
-              <div className="flex justify-between">
-                <span className="text-fg-2">Promoted ({form.promoRate}%)</span>
-                <span className="tabular-nums">−{money(fees.promo)}</span>
-              </div>
-            )}
             <div className="flex justify-between">
               <span className="text-fg-2">Shipping label (est.)</span>
               <span className="tabular-nums">−{money(label)}</span>

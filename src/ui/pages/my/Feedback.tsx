@@ -7,6 +7,7 @@ import { useNow } from '../../../store/clock';
 import { leaveSellerFeedback } from '../../../inventory/inventory';
 import { leaveBuyerFeedback } from '../../../sell/sell';
 import { ME } from '../../../sim/auction';
+import { feedbackTally } from '../../../sim/market';
 import { ItemImage } from '../../components/ItemImage';
 import { userHandle } from '../../components/Avatar';
 import { Tabs, StarInput, EmptyState, Field } from '../../components/ui';
@@ -16,23 +17,26 @@ import { TabHeader } from './MyBotBay';
 import type { FeedbackEntry, Purchase } from '../../../store/types';
 
 type T = 'leave' | 'received' | 'left';
+type As = 'all' | 'seller' | 'buyer';
 
 export default function Feedback() {
   const [params, setParams] = useSearchParams();
   const leaveId = params.get('leave');
-  const [tab, setTab] = useState<T>(leaveId ? 'leave' : 'received');
+  const [tab, setTab] = useState<T>(leaveId ? 'leave' : params.get('tab') === 'received' ? 'received' : params.get('tab') === 'left' ? 'left' : 'received');
+  const [as, setAs] = useState<As>(params.get('as') === 'buyer' ? 'buyer' : params.get('as') === 'seller' ? 'seller' : 'all');
   const now = useNow(30000);
   const received = useGame(useShallow((s) => s.feedback.filter((f) => f.to === ME)));
   const left = useGame(useShallow((s) => s.feedback.filter((f) => f.from === ME)));
   const toRateP = useGame(useShallow((s) => s.purchases.filter((p) => p.status === 'delivered' && !p.feedbackLeft)));
   const toRateS = useGame(useShallow((s) => s.sales.filter((x) => (x.status === 'delivered' || x.status === 'completed') && !x.feedbackLeft)));
-  const pos = received.filter((f) => f.rating === 'positive').length;
-  const neg = received.filter((f) => f.rating === 'negative').length;
-  const pct = received.length ? Math.round((pos / Math.max(1, pos + neg)) * 1000) / 10 : 100;
+  const tally = feedbackTally(received);
+  const asSeller = received.filter((f) => f.role === 'seller');
+  const asBuyer = received.filter((f) => f.role === 'buyer');
+  const shown = as === 'seller' ? asSeller : as === 'buyer' ? asBuyer : received;
   const ordered = leaveId ? [...toRateP].sort((a) => (a.id === leaveId ? -1 : 1)) : toRateP;
   return (
     <div>
-      <TabHeader title="Feedback" sub={`Feedback score ${pos - neg} · ${pct}% positive`} />
+      <TabHeader title="Feedback" sub={`Feedback score ${tally.score} · ${received.length ? tally.pct : 100}% positive`} />
       <Tabs
         tabs={[
           {
@@ -78,7 +82,28 @@ export default function Feedback() {
             )}
           </div>
         ))}
-      {(tab === 'received' || tab === 'left') && <FeedbackList list={tab === 'received' ? received : left} now={now} mine={tab === 'left'} />}
+      {tab === 'received' && (
+        <div className="mb-4 space-y-2">
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Show feedback">
+            {(
+              [
+                ['all', `All ${received.length}`],
+                ['seller', `As a seller ${asSeller.length}`],
+                ['buyer', `As a buyer ${asBuyer.length}`],
+              ] as [As, string][]
+            ).map(([id, label]) => (
+              <button key={id} className={cx('chip', as === id && 'chip-on')} aria-pressed={as === id} onClick={() => setAs(id)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-fg-3">
+            “As a seller” is what buyers said about things you sold. “As a buyer” is what sellers said about you after you bought from them. Each order can get one rating, and one member counts toward
+            your score at most once a week.
+          </p>
+        </div>
+      )}
+      {(tab === 'received' || tab === 'left') && <FeedbackList list={tab === 'received' ? shown : left} now={now} mine={tab === 'left'} />}
     </div>
   );
 }
@@ -98,7 +123,12 @@ function FeedbackList({ list, now, mine }: { list: FeedbackEntry[]; now: number;
           <div className="min-w-0 flex-1">
             <div>{f.comment}</div>
             <div className="mt-0.5 text-xs text-fg-3">
-              {mine ? `To ${userHandle(f.to)}` : `${f.role === 'buyer' ? 'From seller' : 'From buyer'} ${userHandle(f.from)}`} · {f.title} · {money(f.price)}
+              {mine
+                ? `To ${userHandle(f.to)} · ${f.role === 'seller' ? 'You bought' : 'You sold'}: ${f.title}`
+                : f.role === 'buyer'
+                  ? `From seller ${userHandle(f.from)} · You bought: ${f.title}`
+                  : `From buyer ${userHandle(f.from)} · You sold: ${f.title}`}{' '}
+              · {money(f.price)}
             </div>
           </div>
           <span className="shrink-0 text-xs text-fg-3">{ago(f.t, now)}</span>

@@ -8,7 +8,7 @@ import { pickListings } from '../../search/query';
 import { useShallow } from 'zustand/react/shallow';
 import { useGame } from '../../store/game';
 import { useNow } from '../../store/clock';
-import { mySellerView, isActive } from '../../sim/market';
+import { mySellerView, isActive, feedbackTally } from '../../sim/market';
 import { ME } from '../../sim/auction';
 import type { FeedbackEntry } from '../../store/types';
 import { SellerItems, SoldList, type SoldEntry } from './profile/SellerItems';
@@ -81,14 +81,7 @@ export default function ProfilePage() {
   const city = isMe ? profile.home.label : bot!.city.cc === 'US' ? `${bot!.city.name}, ${bot!.city.region}` : `${bot!.city.name}, ${bot!.city.country}`;
   const joined = isMe ? profile.joined : bot!.joinDate;
   const fb: FeedbackEntry[] = isMe ? myFeedback : botFeedback(bot!, 40, now);
-  const sum = isMe
-    ? {
-        positive: myFeedback.filter((f) => f.rating === 'positive').length,
-        neutral: myFeedback.filter((f) => f.rating === 'neutral').length,
-        negative: myFeedback.filter((f) => f.rating === 'negative').length,
-        stars: null,
-      }
-    : feedbackSummary(bot!);
+  const sum = isMe ? { ...feedbackTally(myFeedback), stars: null } : feedbackSummary(bot!);
   const buyerStyle = bot && ['bargain', 'collector', 'impatient', 'lowballer', 'flipper'].includes(bot.personality) ? PERSONALITY_LABEL[bot.personality] : null;
 
   return (
@@ -230,7 +223,9 @@ export default function ProfilePage() {
                 <div className="min-w-0 flex-1">
                   <div className="text-fg">{f.comment}</div>
                   <div className="mt-0.5 text-xs text-fg-3">
-                    {f.role === 'seller' ? 'Buyer' : 'Seller'}: {f.from === ME ? 'You' : userHandle(f.from).replace(/^(.).*(.)$/, '$1***$2')} · {f.title} · {money(f.price)}
+                    {f.role === 'seller' ? 'Buyer' : 'Seller'}: {f.from === ME ? 'You' : userHandle(f.from).replace(/^(.).*(.)$/, '$1***$2')} ·{' '}
+                    {isMe ? (f.role === 'seller' ? 'You sold: ' : 'You bought: ') : ''}
+                    {f.title} · {money(f.price)}
                   </div>
                 </div>
                 <span className="shrink-0 text-xs text-fg-3">{ago(f.t, now)}</span>

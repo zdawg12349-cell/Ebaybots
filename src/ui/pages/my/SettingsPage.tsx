@@ -6,6 +6,7 @@ import { CITIES, cityLabel } from '../../../bots/locations';
 import { forgetSavedDetails } from '../../../checkout/checkout';
 import { wipeEverything, flushPending, allPhotos, putPhotos, requestPersistentStorage } from '../../../lib/persist';
 import { useLive } from '../../../store/live';
+import { signSave } from '../../../lib/sign';
 import type { Settings } from '../../../store/types';
 import { Toggle, Field, Modal } from '../../components/ui';
 import { MyAvatar } from '../../components/Avatar';
@@ -76,7 +77,8 @@ export default function SettingsPage() {
       // every photo too: listing photos, 3D studio shots and inspection screenshots
       const photos = await Promise.all((await allPhotos()).map(async ([id, blob]) => [id, blob.type, await blobToBase64(blob)] as [string, string, string]));
       const live = { sales: useLive.getState().sales, version: useLive.getState().version };
-      const data = JSON.stringify({ app: 'botbay', v: 2, exportedAt: Date.now(), state, live, photos });
+      const sig = signSave(`${JSON.stringify(state)}|${JSON.stringify(live)}`);
+      const data = JSON.stringify({ app: 'botbay', v: 3, exportedAt: Date.now(), state, live, photos, sig });
       const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
       const a = document.createElement('a');
       a.href = url;
@@ -96,6 +98,7 @@ export default function SettingsPage() {
     try {
       const parsed = JSON.parse(await f.text());
       if (parsed?.app !== 'botbay' || !parsed.state?.profile || !Array.isArray(parsed.state.ledger)) throw new Error('Not a BotBay save file.');
+      if (!backupIsGenuine(parsed)) throw new Error('This backup file has been changed since BotBay saved it, so it can’t be restored.');
       // Never import saved card details from a file
       parsed.state.checkout = { saved: null, verifiedEmails: [], askedToSave: false };
       if (Array.isArray(parsed.photos)) {
@@ -410,4 +413,17 @@ function base64ToBlob(b64: string, type: string): Blob {
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return new Blob([bytes], { type });
+}
+
+/**
+ * Was this backup written by BotBay and left unchanged? Current backups carry a signature;
+ * older ones (made before signatures) are accepted only if their balance matches their
+ * transaction history.
+ */
+function backupIsGenuine(parsed: { v?: number; sig?: string; state: { wallet: number; ledger: { amount: number }[] }; live?: unknown }): boolean {
+  if ((parsed.v ?? 1) >= 3) return typeof parsed.sig === 'string' && parsed.sig === signSave(`${JSON.stringify(parsed.state)}|${JSON.stringify(parsed.live)}`);
+  const ledger = parsed.state.ledger;
+  if (ledger.length >= 600) return false; // too long to check: the oldest entries were trimmed
+  const sum = Math.round(ledger.reduce((a, l) => a + (Number(l.amount) || 0), 0) * 100) / 100;
+  return Math.abs(sum - Number(parsed.state.wallet)) < 0.011;
 }

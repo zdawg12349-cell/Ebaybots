@@ -3,7 +3,7 @@ import type { Condition } from '../catalog/types';
 import { getBot } from '../bots/botGen';
 import { Rng, hashInts, hashStr, WORLD_SEED } from '../lib/rng';
 import { useGame, simNow, notify, toast, gameSalt, START_WALLET } from '../store/game';
-import { fairValue } from '../pricing/market';
+import { fairValue, MIN } from '../pricing/market';
 import type { FeedbackEntry, InventoryItem, Purchase, SellForm } from '../store/types';
 import { SCAM_LABEL } from '../sim/types';
 import { ME } from '../sim/auction';
@@ -137,6 +137,7 @@ export function leaveSellerFeedback(purchaseId: string, rating: FeedbackEntry['r
   useGame.setState((s) => {
     s.feedback.unshift({
       id: `fbme${purchaseId}`,
+      purchaseId,
       t: now,
       from: ME,
       to: p.sellerId,
@@ -162,18 +163,43 @@ export function leaveSellerFeedback(purchaseId: string, rating: FeedbackEntry['r
   }
 }
 
-/** Sellers leave (positive) buyer feedback for the player once the item is delivered. */
-export function sellerLeavesBuyerFeedback(p: Purchase): void {
-  if (p.feedbackFromSeller) return;
+/**
+ * Once a purchase is delivered, its seller may leave buyer feedback for the player: most
+ * honest sellers do, a little later; sketchy ones and scammers rarely bother.
+ */
+export function scheduleSellerFeedback(p: Purchase, now: number): void {
+  if (p.feedbackFromSeller || p.sellerFeedbackAt) return;
+  const b = getBot(p.sellerId);
+  if (!b) return;
+  const r = new Rng(hashInts(WORLD_SEED, hashStr(p.id), gameSalt(), 0x5fb));
+  const per = b.personality;
+  const chance = per === 'scammer' ? 0.05 : per === 'sketchy' ? 0.25 : per === 'premium' ? 0.92 : per === 'honest' ? 0.8 : 0.6;
+  if (!r.chance(chance)) return;
+  useGame.setState((s) => {
+    const x = s.purchases.find((y) => y.id === p.id);
+    if (x && !x.feedbackFromSeller) x.sellerFeedbackAt = now + r.float(1, 20) * MIN;
+  });
+}
+
+/** The seller leaves positive buyer feedback for the player: once per purchase, never for a return. */
+export function sellerLeavesBuyerFeedback(purchaseId: string): void {
+  const p = useGame.getState().purchases.find((y) => y.id === purchaseId);
+  if (!p || p.feedbackFromSeller) return;
   const b = getBot(p.sellerId);
   if (!b) return;
   const now = simNow();
+  const id = `fbs${p.id}`;
+  let added = false;
   useGame.setState((s) => {
     const x = s.purchases.find((y) => y.id === p.id);
-    if (!x) return;
+    if (!x || x.feedbackFromSeller) return;
     x.feedbackFromSeller = true;
+    x.sellerFeedbackAt = undefined;
+    // a buyer who opened a return or a claim doesn't get glowing feedback
+    if (x.caseId || x.decision === 'returned' || x.decision === 'refunded' || x.decision === 'return_open') return;
+    if (s.feedback.some((f) => f.id === id)) return;
     s.feedback.unshift({
-      id: `fbs${p.id}`,
+      id,
       t: now,
       from: b.id,
       to: ME,
@@ -182,9 +208,11 @@ export function sellerLeavesBuyerFeedback(p: Purchase): void {
       comment: feedbackComment('positive', 'buyer', hashStr(p.id), b.tone),
       title: p.title,
       price: p.price,
+      purchaseId: p.id,
     });
+    added = true;
   });
-  notify('feedback', `${b.handle} left you positive feedback`, p.title, '/my/feedback', { toast: false });
+  if (added) notify('feedback', `${b.handle} left you positive feedback as a buyer`, `For your purchase: ${p.title}`, '/my/feedback?tab=received&as=buyer', { toast: false });
 }
 
 /* ───────────────────────── starter closet ───────────────────────── */

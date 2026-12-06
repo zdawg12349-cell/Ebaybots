@@ -3,6 +3,7 @@ import { AUTH_THRESHOLD, TEST_CARD } from '../../../checkout/checkout';
 import { MAX_OFFER_ROUNDS } from '../../../sim/actions';
 import { bidIncrement } from '../../../pricing/market';
 import { AUCTION_DURATIONS, BIN_DURATION_DAYS } from '../../../sell/sell';
+import { PROMO_PLANS } from '../../../sell/promote';
 import { CONDITIONS, CONDITION_HELP, CONDITION_LABEL } from '../../../catalog/types';
 import { CASE_REASON_LABEL } from '../../../store/types';
 import { START_WALLET } from '../../../store/game';
@@ -83,11 +84,11 @@ const LEVEL_ROWS: string[][] = [
 const feeExample = (() => {
   const price = 100;
   const ship = 10;
-  const promo = 4;
   const fvf = (price + ship) * FVF_RATE;
-  const ad = price * (promo / 100);
-  return { price, ship, promo, fvf, ad, net: price + ship - fvf - ad };
+  return { price, ship, fvf, net: price + ship - fvf };
 })();
+
+const PROMO_ROWS: string[][] = PROMO_PLANS.map((p) => [`${p.name} · ${money(p.price)}`, p.perks.join(' · ')]);
 
 export const ARTICLES: HelpArticle[] = [
   /* ─────────────── Buying ─────────────── */
@@ -179,6 +180,9 @@ export const ARTICLES: HelpArticle[] = [
             ],
           },
           { p: 'If two bidders enter the same maximum, the one who bid first wins.' },
+          {
+            p: 'Bots bid like people. Most bid the minimum or a little more and come back later if someone outbids them: a few minutes or hours later early in an auction, seconds later near the end. Some set an automatic maximum, so a low bid can be beaten instantly by an earlier bidder’s maximum. Busy auctions for wanted items get more bidders and faster replies. Everyone stops once the price passes what the item is worth to them.',
+          },
         ],
       },
       {
@@ -610,7 +614,7 @@ export const ARTICLES: HelpArticle[] = [
         h: 'Report a listing',
         blocks: [
           {
-            p: 'Spotted something fishy? Choose **Report** on the listing page. BotBay reviews it. If it really is a scam, the listing is removed and you earn **$5 in BotBucks** plus the **Scam Spotter** achievement. Reports that turn out to be false are tracked in your stats.',
+            p: 'Spotted something fishy? Choose **Report** on the listing page. BotBay reviews it. If it really is a scam, the listing is removed and you earn the **Scam Spotter** achievement. Reports that find no problem are tracked in your stats, and several in a day pause reporting for a day. You can have up to 5 reports waiting at once.',
           },
           { note: 'BotBay never asks for real personal or card information, anywhere. If you see a field asking for something real, use made-up details.', tone: 'warn' },
         ],
@@ -646,11 +650,22 @@ export const ARTICLES: HelpArticle[] = [
               '**Condition & description:** be honest. Misdescribed items lead to returns, claims and negative feedback.',
               `**Format & price:** Buy It Now (runs ${BIN_DURATION_DAYS} days, optionally with Best Offer and auto-accept/decline rules) or an auction (${AUCTION_LIST}). Product research shows recent sold prices.`,
               '**Shipping:** set a shipping charge or offer free shipping, plus your handling time and return policy.',
-              '**Promote** (optional): pay an ad rate for more visibility. See [Fees](/help/fees).',
+              '**Promote** (optional): once it’s listed, buy a promotion package so more bots see it. See [Promotions](/help/promotions).',
             ],
           },
           {
             p: 'Choose **Review listing** to see a summary with your fees and earnings, then **Post listing**. Your first listing needs a quick [BotCheck](/help/botcheck). Save unfinished listings as drafts in [Seller Hub](/sh/drafts).',
+          },
+        ],
+      },
+      {
+        h: 'While you’re offline',
+        blocks: [
+          {
+            p: 'Nothing of yours sells while you’re away (the app closed or your computer asleep for more than 3 minutes). Your listings’ timers pause, so auctions and offers wait for you. Bots can still find your listings, look at them and add them to their watchlists.',
+          },
+          {
+            p: 'When you come back, the bots who were watching return over the next minutes to decide, sooner for wanted, well-priced items. They follow the usual rules: they buy or bid if the price is right for the condition, maybe make an offer, or keep watching. A sale is never guaranteed.',
           },
         ],
       },
@@ -681,7 +696,7 @@ export const ARTICLES: HelpArticle[] = [
     title: 'Selling fees',
     group: 'Selling',
     icon: 'Receipt',
-    summary: `Listing is free. When an item sells you pay a ${FVF} final value fee, plus your ad rate if you promoted it.`,
+    summary: `Listing is free. When an item sells you pay a ${FVF} final value fee. Promotion packages are optional and paid up front.`,
     keywords: ['fee', 'fees', 'final value fee', 'fvf', 'commission', 'cost', 'promoted', 'ad rate', 'label', 'postage', 'net', 'payout', 'percent'],
     sections: [
       {
@@ -693,7 +708,7 @@ export const ARTICLES: HelpArticle[] = [
               rows: [
                 ['Insertion fee', 'Free', 'Listing never costs anything'],
                 ['Final value fee', `${FVF} of the total sale (item price + shipping charged)`, 'Only when it sells'],
-                ['Promoted listing ad fee', 'Your chosen ad rate, 2–15% of the item price', 'Only when a promoted item sells'],
+                ['Promotion package (optional)', PROMO_PLANS.map((p) => money(p.price)).join(', '), 'Paid once, when you buy it. Nothing extra when it sells'],
                 ['Shipping label', 'Based on package size and distance', 'When you ship'],
               ],
               caption: 'Seller fees',
@@ -711,7 +726,6 @@ export const ARTICLES: HelpArticle[] = [
                 ['Item price', money(feeExample.price)],
                 ['Shipping charged to the buyer', money(feeExample.ship)],
                 [`Final value fee (${FVF} of ${money(feeExample.price + feeExample.ship)})`, `−${money(feeExample.fvf)}`],
-                [`Promoted listing (${feeExample.promo}% of ${money(feeExample.price)})`, `−${money(feeExample.ad)}`],
                 ['You receive (before the label)', money(feeExample.net)],
               ],
               caption: 'Fee example',
@@ -724,6 +738,44 @@ export const ARTICLES: HelpArticle[] = [
       },
     ],
     related: ['selling', 'seller-levels', 'account'],
+  },
+  {
+    id: 'promotions',
+    title: 'Promoting your listings',
+    group: 'Selling',
+    icon: 'Megaphone',
+    summary: `Buy a promotion package (${PROMO_PLANS.map((p) => money(p.price)).join(', ')}) so more bots see one of your listings. Paid once, up front.`,
+    keywords: ['promote', 'promotion', 'promoted listing', 'boost', 'spotlight', 'featured', 'premium', 'sponsored', 'visibility', 'advertise', 'ads'],
+    sections: [
+      {
+        h: 'Packages',
+        blocks: [
+          {
+            p: 'Promote any active listing, auction or Buy It Now, from the listing page, [Seller Hub › Active](/sh/active) or [Marketing](/sh/marketing). Bigger packages reach more buyers, rank higher and last longer:',
+          },
+          { table: { head: ['Package', 'What you get'], rows: PROMO_ROWS, caption: 'Promotion packages' } },
+          { p: 'A package runs for its full time or until the listing ends, whichever comes first. You can upgrade to a bigger package while one is running.' },
+        ],
+      },
+      {
+        h: 'Paying',
+        blocks: [
+          {
+            p: 'You pay through the same simulated card checkout as purchases: enter the test card, confirm a 5-digit email code the first time you use an address, and the package is paid from your BotBay balance. Promotions aren’t refundable and there’s no fee when the item sells.',
+          },
+          { note: 'Simulation only. Never enter real card details.', tone: 'warn' },
+        ],
+      },
+      {
+        h: 'What it can’t do',
+        blocks: [
+          {
+            p: 'Promotion brings more buyers to look, but each one still decides by the usual rules: price next to condition, your feedback, photos and shipping. An overpriced listing gets more views, not more sales.',
+          },
+        ],
+      },
+    ],
+    related: ['fees', 'selling'],
   },
   {
     id: 'seller-levels',
@@ -874,7 +926,7 @@ export const ARTICLES: HelpArticle[] = [
         h: 'Time',
         blocks: [
           {
-            p: 'The marketplace runs on a simulation clock that keeps going while you’re away: when you come back, auctions will have ended, packages arrived and bots replied. Change the speed (1× to 30×) in [Settings](/my/settings).',
+            p: 'The marketplace runs on a simulation clock that keeps going while you’re away: when you come back, auctions will have ended, packages arrived and bots replied. Your own listings are the exception: nothing of yours sells while you’re offline (see [Selling](/help/selling)). Change the speed (1× to 30×) in [Settings](/my/settings).',
           },
         ],
       },
@@ -998,7 +1050,7 @@ export const POPULAR: { q: string; id: string; a: string }[] = [
   {
     q: 'How much are selling fees?',
     id: 'fees',
-    a: `Listing is free. When it sells you pay ${FVF} of the total (item + shipping), plus your ad rate (2–15%) if you promoted it, plus the shipping label.`,
+    a: `Listing is free. When it sells you pay ${FVF} of the total (item + shipping), plus the shipping label. Promotion packages (${PROMO_PLANS.map((p) => money(p.price)).join(', ')}) are optional and paid up front.`,
   },
   { q: 'How does automatic bidding work?', id: 'bidding', a: 'Enter the most you’ll pay. BotBay bids for you one increment at a time, only as far as needed to keep you winning, up to your maximum.' },
   {

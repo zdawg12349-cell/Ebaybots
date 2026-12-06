@@ -11,6 +11,8 @@ import * as Cl from './builders/cloth';
 import * as Sp from './builders/sports';
 import * as Tl from './builders/tools';
 import * as Hm from './builders/home';
+import * as Pe from './builders/peripherals';
+import * as Bg from './builders/bags';
 import type { ScamType } from '../sim/types';
 
 const BUILDERS: Record<string, Builder> = {
@@ -27,14 +29,14 @@ const BUILDERS: Record<string, Builder> = {
   watch: E.watch,
   drone: E.drone,
   keyboard: E.keyboard,
-  mouse: E.mouse,
-  console: E.consoleBox,
-  controller: E.controller,
+  mouse: Pe.mouse,
+  console: Pe.consoleBox,
+  controller: Pe.controller,
   handheld: E.handheld,
   device: E.device,
   sneaker: Ls.sneaker,
   garment: Cl.garment,
-  bag: Ls.bag,
+  bag: Bg.bag,
   sunglasses: Ls.sunglasses,
   ring: Ls.ring,
   necklace: Ls.necklace,

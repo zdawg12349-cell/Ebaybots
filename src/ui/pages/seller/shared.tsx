@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Award, TrendingUp, Sprout, AlertTriangle } from 'lucide-react';
 import { toast } from '../../../store/game';
-import { revisePrice, togglePromote, sendOfferToWatchers } from '../../../sell/sell';
+import { revisePrice, sendOfferToWatchers } from '../../../sell/sell';
 import type { UserListing } from '../../../sim/types';
 import type { SaleStatus } from '../../../store/types';
 import { Modal, Field } from '../../components/ui';
@@ -81,48 +81,6 @@ export function ReviseModal({ L, open, onClose }: { L: UserListing; open: boolea
           onKeyDown={(e) => e.key === 'Enter' && save()}
         />
       </Field>
-    </Modal>
-  );
-}
-
-/** Set or remove the promoted-listing ad rate. */
-export function PromoteModal({ L, open, onClose }: { L: UserListing; open: boolean; onClose: () => void }) {
-  const [rate, setRate] = useState(L.promoted ? L.promoRate : 5);
-  const price = L.format === 'bin' ? L.price : Math.max(L.price, L.reserve);
-  const save = (r: number) => {
-    togglePromote(L.id, r);
-    toast(r > 0 ? `Promoted at ${r}%` : 'Promotion removed', L.title, 'success');
-    onClose();
-  };
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Promoted listing"
-      size="sm"
-      footer={
-        <>
-          {L.promoted && (
-            <button className="btn-ghost mr-auto text-bb-red" onClick={() => save(0)}>
-              Stop promoting
-            </button>
-          )}
-          <button className="btn-primary" onClick={() => save(rate)}>
-            {L.promoted ? 'Update rate' : 'Promote'}
-          </button>
-        </>
-      }
-    >
-      <p className="mb-4 text-sm text-fg-2">Promoted listings show as “Sponsored” higher in search and on similar items. You pay the ad rate only when it sells.</p>
-      <label className="label" htmlFor={`promo-${L.id}`}>
-        Ad rate: {rate}% (≈{money((price * rate) / 100)} if it sells at {money(price)})
-      </label>
-      <input id={`promo-${L.id}`} data-autofocus type="range" min={2} max={15} value={rate} onChange={(e) => setRate(Number(e.target.value))} className="w-full accent-bb-violet" />
-      <div className="flex justify-between text-[11px] text-fg-3">
-        <span>2%</span>
-        <span>Suggested 5–8%</span>
-        <span>15%</span>
-      </div>
     </Modal>
   );
 }

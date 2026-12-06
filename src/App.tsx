@@ -11,6 +11,7 @@ const ListingPage = lazy(() => import('./ui/pages/ListingPage'));
 const ProfilePage = lazy(() => import('./ui/pages/ProfilePage'));
 const CartPage = lazy(() => import('./ui/pages/CartPage'));
 const CheckoutPage = lazy(() => import('./ui/pages/CheckoutPage'));
+const PromotePage = lazy(() => import('./ui/pages/PromotePage'));
 const OrderConfirmation = lazy(() => import('./ui/pages/OrderConfirmation'));
 const MyBotBay = lazy(() => import('./ui/pages/my/MyBotBay'));
 const OrderPage = lazy(() => import('./ui/pages/OrderPage'));
@@ -86,6 +87,7 @@ export function App() {
           <Route path="seller" element={<SellerHub />} />
           <Route path="seller/:tab" element={<SellerHub />} />
           <Route path="sale/:id" element={<SaleDetail />} />
+          <Route path="promote/:id" element={<PromotePage />} />
           <Route path="help" element={<HelpPage />} />
           <Route path="help/:topic" element={<HelpPage />} />
           <Route path="auth-center" element={<AuthCenter />} />

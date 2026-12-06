@@ -28,7 +28,9 @@ export default function SaleDetail() {
   const sale = useGame((s) => s.sales.find((x) => x.id === id));
   const L = useGame((s) => (sale ? s.listings.find((l) => l.id === sale.listingId) : undefined));
   const c = useGame((s) => (sale?.caseId ? s.cases.find((x) => x.id === sale.caseId) : undefined));
-  const fbIn = useGame((s) => (sale ? s.feedback.find((f) => f.to === ME && f.role === 'seller' && f.id === `fb${sale.id}`) : undefined));
+  const fbIn = useGame((s) =>
+    sale ? s.feedback.find((f) => f.to === ME && f.role === 'seller' && (f.saleId === sale.id || [`fb${sale.id}`, `fbneg${sale.id}`, `fbx${sale.id}`].includes(f.id))) : undefined,
+  );
   const [ship, setShip] = useState(false);
   const [contact, setContact] = useState(false);
   useTitle(sale ? `Order: ${sale.title}` : 'Order');
@@ -225,7 +227,11 @@ export default function SaleDetail() {
                     </div>
                   </div>
                 ) : (
-                  <p className="text-fg-3">Not yet. Buyers leave feedback after the item arrives.</p>
+                  <p className="text-fg-3">
+                    {sale.status === 'completed' && !sale.feedbackDueAt
+                      ? 'The buyer didn’t leave feedback. Not every buyer does.'
+                      : 'Not yet. Buyers usually leave feedback a little while after the item arrives.'}
+                  </p>
                 )}
               </div>
               <div>

@@ -4,7 +4,8 @@ import { AUTH_THRESHOLD, CONDITION_LABEL } from '../catalog/types';
 import { getBot } from '../bots/botGen';
 import { useGame, simNow } from '../store/game';
 import type { SearchFilters, SortKey } from '../store/types';
-import type { Listing } from '../sim/types';
+import type { Listing, UserListing } from '../sim/types';
+import { activePromo } from '../sell/promote';
 import { world, isActive, currentPrice, isUserListing, distanceFromHome, sellerOf, auctionFor } from '../sim/market';
 import { scoreItems, tokenize } from './textIndex';
 import { SLOT_COUNT } from '../sim/world';
@@ -89,7 +90,7 @@ function qualityScore(L: Listing): number {
 }
 
 function qualityScoreRaw(L: Listing): number {
-  if (isUserListing(L)) return 1 + (L.promoted ? 0.25 + L.promoRate * 0.03 : 0) + Math.min(0.2, L.photoIds.length * 0.04);
+  if (isUserListing(L)) return 1 + (activePromo(L)?.rank ?? 0) + Math.min(0.2, L.photoIds.length * 0.04);
   const b = getBot(L.sellerId)!;
   let q = 1;
   q += b.sellerLevel === 'top' ? 0.25 : b.sellerLevel === 'new' ? -0.1 : 0;
@@ -247,7 +248,9 @@ export function searchListings(f: SearchFilters, opts: { limit?: number } = {}):
   // sponsored: lift up to 2 promoted listings into the top of page 1 (best match only)
   const sponsoredIds = new Set<string>();
   if (sort === 'best' && !f.sold) {
-    const promos = sorted.filter((L) => L.promoted).slice(0, 2);
+    // the player's Featured / Premium listings take the sponsored spots first
+    const pinned = sorted.filter((L) => isUserListing(L) && activePromo(L)?.pinned).sort((a, b) => (activePromo(b as UserListing)?.rank ?? 0) - (activePromo(a as UserListing)?.rank ?? 0));
+    const promos = [...pinned, ...sorted.filter((L) => L.promoted && !pinned.includes(L))].slice(0, 2);
     for (const p of promos) {
       sponsoredIds.add(p.id);
       const i = sorted.indexOf(p);

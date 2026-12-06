@@ -10,13 +10,14 @@ import { listingMatches } from '../search/query';
 import { searchHref } from '../ui/searchUrl';
 import { world, getListing, isActive, auctionFor, isUserListing, currentPrice } from './market';
 import { finalOutcome } from './world';
-import { reserveForMe, addToCart } from './actions';
+import { reserveForMe, addToCart, expireUnpaid } from './actions';
 import { ME } from './auction';
 import type { Listing } from './types';
 import { processPurchases } from '../shipping/tracker';
-import { processMyListings, processSales, processBotOffers } from '../bots/brain';
+import { processMyListings, processSales, processBotOffers, playerWasAway } from '../bots/brain';
 import { processCases } from '../returns/cases';
 import { checkAchievements } from '../economy/economy';
+import { repairSave } from '../store/repair';
 
 /*
  * The heartbeat. Every 500 ms the UI clock ticks; every second the bot world advances
@@ -41,6 +42,7 @@ export function bootEngine(onProgress?: (msg: string) => void): Promise<void> {
 async function doBoot(onProgress?: (msg: string) => void): Promise<void> {
   onProgress?.('Loading your saved game…');
   await Promise.all([hydrateGame(), hydrateLive()]);
+  repairSave();
   onProgress?.('Waking up 2,400 bots…');
   await new Promise((r) => setTimeout(r, 0));
   const now = simNow();
@@ -49,6 +51,8 @@ async function doBoot(onProgress?: (msg: string) => void): Promise<void> {
   await new Promise((r) => setTimeout(r, 0));
   catchUp(now);
   useClock.setState({ now, worldVersion: 1, activeCount: world().activeCount(now) });
+  lastBeat = Date.now();
+  lastBeatSim = now;
   timer = setInterval(tick, 500);
 }
 
@@ -57,12 +61,32 @@ export function stopEngine(): void {
   timer = null;
 }
 
+/** Real time without the game running that counts as being away (offline). */
+const AWAY_REAL_MS = 3 * 60_000;
+let lastBeat = 0;
+let lastBeatSim = 0;
+
+/** Sim time that passed while the player was away, measured on the real clock (warping doesn't count). */
+function awayGap(lastSim: number, now: number, realGap: number): number {
+  return realGap > AWAY_REAL_MS ? Math.max(0, now - lastSim) : 0;
+}
+
+/** While the player was away nothing of theirs could sell; tell them what happened instead. */
+function backFromAway(lastSim: number, now: number): string {
+  const seen = playerWasAway(lastSim, now);
+  if (!seen.views && !seen.watchers) return '';
+  return `${seen.views.toLocaleString()} view${seen.views === 1 ? '' : 's'}${seen.watchers ? ` and ${seen.watchers} new watcher${seen.watchers === 1 ? '' : 's'}` : ''} on your listings`;
+}
+
 function catchUp(now: number): void {
-  const last = useGame.getState().clock.lastProcessed;
+  const c = useGame.getState().clock;
+  const last = c.lastProcessed;
   const gap = Math.max(0, now - last);
   const away = gap > 3 * MIN;
+  const offline = awayGap(last, now, gap / Math.max(0.0001, c.speed));
   world().tick(now);
   processPurchases(now, away);
+  const seen = offline ? backFromAway(last, now) : '';
   processMyListings(now);
   processSales(now, away ? gap : 0);
   processBotOffers(now);
@@ -71,12 +95,14 @@ function catchUp(now: number): void {
   processThreads(now);
   processReports(now);
   processCases(now);
+  expireUnpaid(now);
   pruneLive(now);
   checkAchievements();
   if (away) {
     const st = useGame.getState();
     const delivered = st.purchases.filter((p) => p.status === 'delivered' && !p.unboxed).length;
     const msg = [
+      seen,
       delivered ? `${delivered} package${delivered > 1 ? 's' : ''} delivered` : '',
       st.botOffers.filter((o) => o.status === 'pending').length ? `${st.botOffers.filter((o) => o.status === 'pending').length} offer(s) waiting` : '',
     ]
@@ -97,6 +123,22 @@ function tick(): void {
   const now = simNow();
   n++;
   useClock.setState({ now });
+  // the computer slept or the tab was frozen: that time counts as being away
+  const real = Date.now();
+  const offline = lastBeat ? awayGap(lastBeatSim, now, real - lastBeat) : 0;
+  const fromSim = lastBeatSim;
+  lastBeat = real;
+  lastBeatSim = now;
+  if (offline) {
+    try {
+      processSales(now, offline);
+      const seen = backFromAway(fromSim, now);
+      if (seen)
+        notify('system', 'Welcome back! While you were away…', `${seen}. Nothing of yours sells while you’re offline; interested buyers will come back to decide.`, '/sh/active', { toast: true });
+    } catch (e) {
+      console.error('[engine]', e);
+    }
+  }
   if (n % 2 !== 0) return;
   try {
     const { ended, started } = world().tick(now);
@@ -118,6 +160,7 @@ function tick(): void {
       processCases(now);
     }
     if (n % 4 === 0) checkAchievements();
+    if (n % 20 === 0) expireUnpaid(now);
     if (n % 10 === 0) {
       useClock.setState({ activeCount: world().activeCount(now) });
       markProcessed(now);
@@ -373,14 +416,12 @@ function processReports(now: number): void {
     useGame.setState((g) => {
       const x = g.reports.find((y) => y.listingId === rep.listingId)!;
       x.outcome = scam ? 'scam_confirmed' : 'no_violation';
-      if (scam) {
-        g.stats.scamsReported += 1;
-        g.botbucks = round2(g.botbucks + 5);
-      } else g.stats.falseReports += 1;
+      if (scam) g.stats.scamsReported += 1;
+      else g.stats.falseReports += 1;
     });
     if (scam) {
       if (!useGame.getState().purchases.some((p) => p.listingId === L.id)) reserveForMe(L);
-      notify('system', '🛡️ Scam Spotter: listing removed', `Thanks! “${L.title}” broke our rules and was taken down. You earned ${money(5)} in BotBucks.`, '/my/stats');
+      notify('system', '🛡️ Report confirmed: listing removed', `Thanks! “${L.title}” broke our rules and was taken down. Your report helped keep BotBay safe.`, '/my/stats');
     } else {
       notify('system', 'Report reviewed: no violation found', `“${L.title}” appears to follow our policies.`, `/itm/${L.id}`, { toast: false });
     }

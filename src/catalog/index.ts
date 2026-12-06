@@ -77,7 +77,7 @@ export function findOtherModel(item: ItemType): ItemType | null {
   const pool = older.length ? older : siblings.filter((id) => getItem(id).groupKey !== item.groupKey);
   if (pool.length) return getItem(pool[hashInts(item.id, 5) % pool.length]);
   // fall back to another brand model in the same leaf, cheaper
-  const leaf = c.byLeaf.get(item.categoryId) ?? [];
+  const leaf = (c.byLeaf.get(item.categoryId) ?? []).filter((id) => id < c.baseCount);
   const cheaper = leaf.filter((id) => getItem(id).baseValue < item.baseValue * 0.7 && getItem(id).brand !== item.brand);
   if (cheaper.length) return getItem(cheaper[hashInts(item.id, 9) % cheaper.length]);
   return null;

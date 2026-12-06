@@ -49,6 +49,21 @@ export function genAt(slot: number, t: number): number {
   return Math.floor((t - m.phase[slot]) / m.cycle[slot]);
 }
 
+/** Newer catalog models show up in listings that start after they were added. */
+const EXTRAS_FROM = Date.UTC(2026, 11, 6, 23, 0);
+
+const baseCounts = new Map<string, number>();
+/** How many of a leaf's items are from the original catalog (they come first in its list). */
+function baseInLeaf(leaf: string): number {
+  let n = baseCounts.get(leaf);
+  if (n === undefined) {
+    const c = getCatalog();
+    n = (c.byLeaf.get(leaf) ?? []).filter((id) => id < c.baseCount).length;
+    baseCounts.set(leaf, n);
+  }
+  return n;
+}
+
 let leafTable: Map<string, { leaves: string[]; weights: number[] }> | null = null;
 function leavesFor(topId: string) {
   if (!leafTable) {
@@ -58,7 +73,8 @@ function leavesFor(topId: string) {
       const leaves = c.categories.get(t)!.children;
       const weights = leaves.map((l) => {
         const spec = c.leafSpec.get(l)!;
-        return spec.demand * Math.sqrt(c.byLeaf.get(l)?.length ?? 1);
+        // weighted by the original catalog, so adding models never reshuffles the world
+        return spec.demand * Math.sqrt(baseInLeaf(l) || 1);
       });
       leafTable.set(t, { leaves, weights });
     }
@@ -196,11 +212,17 @@ export function makeListing(slot: number, gen: number): Listing {
   const topId = r.chance(0.86) ? r.pick(seller.storeCats) : r.pick(c.topIds);
   const lt = leavesFor(topId);
   const leaf = r.weighted(lt.leaves, lt.weights);
-  const pool = c.byLeaf.get(leaf)!;
-  const item = getItem(pool[Math.floor(r.next() * pool.length)]);
   const cycle = m.cycle[slot];
   const start = m.phase[slot] + gen * cycle;
   const end = start + cycle;
+  const pool = c.byLeaf.get(leaf)!;
+  const baseN = baseInLeaf(leaf);
+  let itemId = pool[Math.floor(r.next() * baseN)];
+  // newer models get their fair share of listings, picked from a separate stream so every
+  // other listing stays exactly as it was
+  const extraN = pool.length - baseN;
+  if (extraN > 0 && start >= EXTRAS_FROM && rand01(WORLD_SEED, slot, gen, 0xadd) < extraN / pool.length) itemId = pool[baseN + Math.floor(rand01(WORLD_SEED, slot, gen, 0xadd2) * extraN)];
+  const item = getItem(itemId);
   const format = m.auction[slot] ? 'auction' : 'bin';
   const fam = item.recipe.family;
 

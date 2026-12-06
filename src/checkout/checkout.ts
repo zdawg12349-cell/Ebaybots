@@ -296,7 +296,15 @@ export function placeOrder(lines: CheckoutLine[], address: Address, cardLast4: s
     reserveForMe(L);
   }
 
-  const earned = round2(totals.subtotal * 0.02);
+  // BotBucks per line: 2% earned on the item price, and this line's share of any BotBucks spent
+  let usedLeft = totals.botbucks;
+  purchases.forEach((p, i) => {
+    p.bbEarned = round2(p.price * 0.02);
+    const share = i === purchases.length - 1 ? usedLeft : round2((totals.botbucks * (p.price + p.shipping)) / Math.max(0.01, totals.total));
+    p.bbUsed = round2(Math.min(usedLeft, share));
+    usedLeft = round2(usedLeft - p.bbUsed);
+  });
+  const earned = round2(purchases.reduce((a, p) => a + (p.bbEarned ?? 0), 0));
   useGame.setState((s) => {
     s.counters.order = orderSeq;
     s.purchases.unshift(...purchases);

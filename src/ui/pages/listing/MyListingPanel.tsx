@@ -3,11 +3,12 @@ import { Link } from 'react-router-dom';
 import { Eye, Heart, HandCoins, Megaphone, PencilLine, XCircle, Send } from 'lucide-react';
 import type { UserListing } from '../../../sim/types';
 import { auctionFor } from '../../../sim/market';
-import { endListing, revisePrice, togglePromote, sendOfferToWatchers } from '../../../sell/sell';
+import { endListing, revisePrice, sendOfferToWatchers } from '../../../sell/sell';
+import { activePromo } from '../../../sell/promote';
 import { useGame, toast } from '../../../store/game';
 import { useNow } from '../../../store/clock';
 import { Countdown, Modal, Field } from '../../components/ui';
-import { money } from '../../format';
+import { money, timeLeft } from '../../format';
 
 export function MyListingPanel({ L }: { L: UserListing }) {
   const now = useNow(1000);
@@ -20,6 +21,7 @@ export function MyListingPanel({ L }: { L: UserListing }) {
   const [err, setErr] = useState('');
   const a = L.format === 'auction' ? auctionFor(L, now) : null;
   const active = L.status === 'active' && now < L.end;
+  const promo = activePromo(L, now);
   return (
     <div className="card space-y-4 p-5">
       <div className="flex items-center justify-between">
@@ -60,6 +62,11 @@ export function MyListingPanel({ L }: { L: UserListing }) {
           <div className="text-[11px] text-fg-3">offers</div>
         </div>
       </div>
+      {active && promo && L.promo && (
+        <div className="flex items-center gap-2 rounded-xl bg-bb-violet-50 px-3 py-2 text-xs font-semibold text-bb-violet dark:bg-bb-violet/15 dark:text-violet-200">
+          <Megaphone size={14} /> {promo.name} promotion · {timeLeft(L.promo.until - now)} left
+        </div>
+      )}
       {sale && (
         <Link to={`/sale/${sale.id}`} className="btn-primary w-full">
           Sold for {money(sale.price)} — view order
@@ -77,9 +84,9 @@ export function MyListingPanel({ L }: { L: UserListing }) {
               <Send size={14} /> Offer to watchers
             </button>
           )}
-          <button className="btn-secondary btn-sm" onClick={() => togglePromote(L.id)}>
-            <Megaphone size={14} /> {L.promoted ? `Promoted ${L.promoRate}%` : 'Promote'}
-          </button>
+          <Link to={`/promote/${L.id}`} className="btn-secondary btn-sm">
+            <Megaphone size={14} /> {promo ? `${promo.name}: upgrade` : 'Promote'}
+          </Link>
           <button
             className="btn-ghost btn-sm border border-line text-bb-red"
             onClick={() => {

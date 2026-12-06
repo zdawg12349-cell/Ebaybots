@@ -3,30 +3,29 @@ import { Link } from 'react-router-dom';
 import { Megaphone, Send, Percent, Plane } from 'lucide-react';
 import { useGame, toast } from '../../../store/game';
 import { useNow } from '../../../store/clock';
-import { togglePromote, revisePrice } from '../../../sell/sell';
+import { revisePrice } from '../../../sell/sell';
+import { activePromo, PROMO_PLANS } from '../../../sell/promote';
 import { coverPhoto } from '../../../images/photos';
 import type { UserListing } from '../../../sim/types';
 import { ItemImage } from '../../components/ItemImage';
 import { EmptyState, Modal, Toggle } from '../../components/ui';
 import { HubHeader } from './SellerHub';
-import { PromoteModal, WatchersOfferModal } from './shared';
-import { money, cx } from '../../format';
+import { WatchersOfferModal } from './shared';
+import { money, cx, timeLeft } from '../../format';
 
 export default function Marketing() {
   const now = useNow(5000);
   const listings = useGame((s) => s.listings);
   const sales = useGame((s) => s.sales);
   const vacation = useGame((s) => s.settings.vacation);
-  const [promo, setPromo] = useState<UserListing | null>(null);
   const [watch, setWatch] = useState<UserListing | null>(null);
   const [markdown, setMarkdown] = useState(false);
   const [mdPct, setMdPct] = useState(10);
-  const [allRate, setAllRate] = useState(5);
   const active = listings.filter((l) => l.status === 'active');
   const bin = active.filter((l) => l.format === 'bin');
-  const promoted = active.filter((l) => l.promoted);
+  const promoted = active.filter((l) => activePromo(l, now));
   const promoSales = sales.filter((s) => s.promoted && s.status !== 'cancelled');
-  const adSpend = promoSales.reduce((a, s) => a + s.promoFee, 0);
+  const adSpend = useGame((s) => s.ledger.filter((e) => e.type === 'fee_promo').reduce((a, e) => a - e.amount, 0));
   const adRevenue = promoSales.reduce((a, s) => a + s.price, 0);
   const watched = bin.filter((l) => l.watcherIds.length > 0);
 
@@ -36,9 +35,9 @@ export default function Marketing() {
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Tile label="Promoted now" value={`${promoted.length} / ${active.length}`} />
-        <Tile label="Sales from ads" value={String(promoSales.length)} />
-        <Tile label="Ad revenue" value={money(adRevenue)} />
-        <Tile label="Ad fees paid" value={money(adSpend)} sub={adRevenue ? `${((adSpend / adRevenue) * 100).toFixed(1)}% of ad revenue` : undefined} />
+        <Tile label="Sold while promoted" value={String(promoSales.length)} />
+        <Tile label="Revenue while promoted" value={money(adRevenue)} />
+        <Tile label="Spent on promotions" value={money(adSpend)} sub={adRevenue ? `${((adSpend / adRevenue) * 100).toFixed(1)}% of that revenue` : undefined} />
       </div>
 
       <section className="card p-5">
@@ -46,33 +45,22 @@ export default function Marketing() {
           <h2 className="flex items-center gap-2 font-bold">
             <Megaphone size={17} className="text-bb-violet" /> Promoted listings
           </h2>
-          {active.length > 0 && (
-            <div className="flex items-center gap-2 text-sm">
-              <label htmlFor="all-rate" className="text-fg-2">
-                Promote all at
-              </label>
-              <select id="all-rate" className="input w-auto py-1.5" value={allRate} onChange={(e) => setAllRate(Number(e.target.value))}>
-                {[2, 3, 4, 5, 6, 8, 10, 12, 15].map((r) => (
-                  <option key={r} value={r}>
-                    {r}%
-                  </option>
-                ))}
-              </select>
-              <button
-                className="btn-primary btn-sm"
-                onClick={() => {
-                  active.forEach((l) => togglePromote(l.id, allRate));
-                  toast(`Promoting ${active.length} listing${active.length === 1 ? '' : 's'} at ${allRate}%`, undefined, 'success');
-                }}
-              >
-                Apply
-              </button>
-            </div>
-          )}
         </div>
         <p className="mb-4 text-sm text-fg-2">
-          Promoted listings get a “Sponsored” spot in search and on similar items, so more bots see them. A higher ad rate means more visibility. You pay the rate only if the item sells.
+          Buy a promotion package for any of your listings, auction or Buy It Now. You pay once, up front, and more bots see the listing while it runs. It can’t make anyone pay more than the item is
+          worth to them, so a good price still matters.
         </p>
+        <ul className="mb-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          {PROMO_PLANS.map((p) => (
+            <li key={p.id} className="rounded-xl border border-line p-3 text-sm">
+              <div className="flex items-baseline justify-between">
+                <span className="font-bold">{p.name}</span>
+                <span className="font-black tabular-nums">{money(p.price)}</span>
+              </div>
+              <div className="text-xs text-fg-3">{p.tagline}</div>
+            </li>
+          ))}
+        </ul>
         {active.length === 0 ? (
           <EmptyState
             title="No active listings"
@@ -96,10 +84,19 @@ export default function Marketing() {
                     {L.views} views · {L.watchers} watchers
                   </div>
                 </div>
-                <span className={cx('badge', L.promoted ? 'bg-bb-violet/15 text-bb-violet' : 'bg-surface-3 text-fg-3')}>{L.promoted ? `${L.promoRate}%` : 'Off'}</span>
-                <button className="btn-secondary btn-sm" onClick={() => setPromo(L)}>
-                  {L.promoted ? 'Edit' : 'Promote'}
-                </button>
+                {(() => {
+                  const p = activePromo(L, now);
+                  return (
+                    <>
+                      <span className={cx('badge', p ? 'bg-bb-violet/15 text-bb-violet' : 'bg-surface-3 text-fg-3')}>
+                        {p && L.promo ? `${p.name} · ${timeLeft(L.promo.until - now)}` : 'Not promoted'}
+                      </span>
+                      <Link to={`/promote/${L.id}`} className="btn-secondary btn-sm">
+                        {p ? 'Upgrade' : 'Promote'}
+                      </Link>
+                    </>
+                  );
+                })()}
               </li>
             ))}
           </ul>
@@ -169,7 +166,6 @@ export default function Marketing() {
         />
       </section>
 
-      {promo && <PromoteModal L={promo} open onClose={() => setPromo(null)} />}
       {watch && <WatchersOfferModal L={watch} open onClose={() => setWatch(null)} />}
       <Modal
         open={markdown}

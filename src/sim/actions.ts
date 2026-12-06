@@ -2,7 +2,7 @@ import { getItem } from '../catalog';
 import { getBot } from '../bots/botGen';
 import { useGame, simNow, nextId, notify, toast, money } from '../store/game';
 import type { SearchFilters, Thread } from '../store/types';
-import { MIN, round2 } from '../pricing/market';
+import { MIN, DAY, round2 } from '../pricing/market';
 import { Rng, hashInts, hashStr, WORLD_SEED } from '../lib/rng';
 import { auctionFor, currentPrice, getListing, isActive, isUserListing, world } from './market';
 import { minNextBid, ME } from './auction';
@@ -63,6 +63,30 @@ export function inCart(id: string): boolean {
   return useGame.getState().cart.some((c) => c.listingId === id);
 }
 
+/** Accepted offers and won auctions must be paid within two days, or the seller moves on. */
+export const PAY_WITHIN = 2 * DAY;
+
+/** Drop accepted offers and won auctions that weren't paid in time. */
+export function expireUnpaid(now: number): void {
+  const st = useGame.getState();
+  const late = st.cart.filter((c) => c.lockedPrice !== undefined && c.payBy !== undefined && now > c.payBy);
+  if (!late.length) return;
+  const ids = new Set(late.map((c) => c.listingId));
+  useGame.setState((s) => {
+    s.cart = s.cart.filter((c) => !ids.has(c.listingId));
+    for (const o of s.offers) if (ids.has(o.listingId) && o.status === 'accepted') o.status = 'expired';
+  });
+  for (const c of late) {
+    const L = getListing(c.listingId);
+    notify(
+      'system',
+      'Unpaid item cancelled',
+      `${L?.title ?? 'An item'}: the ${c.reason === 'auction' ? 'auction you won' : 'offer the seller accepted'} wasn’t paid within 2 days, so the seller cancelled it.`,
+      '/cart',
+    );
+  }
+}
+
 export function addToCart(L: Listing, lock?: { price: number; reason: 'offer' | 'auction' }): { ok: boolean; error?: string } {
   if (L.sellerId === ME) return { ok: false, error: 'You can’t buy your own listing.' };
   if (!lock && !isActive(L)) return { ok: false, error: 'This listing has ended.' };
@@ -74,11 +98,12 @@ export function addToCart(L: Listing, lock?: { price: number; reason: 'offer' | 
       if (lock) {
         ex.lockedPrice = lock.price;
         ex.reason = lock.reason;
+        ex.payBy = t + PAY_WITHIN;
         ex.saved = false;
       }
       return;
     }
-    s.cart.push({ listingId: L.id, addedAt: t, lockedPrice: lock?.price, reason: lock?.reason });
+    s.cart.push({ listingId: L.id, addedAt: t, lockedPrice: lock?.price, reason: lock?.reason, payBy: lock ? t + PAY_WITHIN : undefined });
   });
   return { ok: true };
 }
@@ -104,6 +129,7 @@ export interface CartRow {
   available: boolean;
   saved: boolean;
   reason?: 'offer' | 'auction';
+  payBy?: number;
 }
 
 export function cartRows(): CartRow[] {
@@ -121,6 +147,7 @@ export function cartRows(): CartRow[] {
       available: locked || isActive(L, now),
       saved: !!c.saved,
       reason: c.reason,
+      payBy: c.payBy,
     });
   }
   return rows;
@@ -366,6 +393,10 @@ export function reportListing(L: Listing, reason: string): { ok: boolean; error?
   if (hasReported(L.id)) return { ok: false, error: 'You already reported this listing.' };
   if (L.sellerId === ME) return { ok: false, error: 'That’s your own listing.' };
   const now = simNow();
+  const reps = useGame.getState().reports;
+  if (reps.filter((x) => x.outcome === 'pending').length >= 5) return { ok: false, error: 'You have 5 reports waiting for review. Please wait for those first.' };
+  const recentFalse = reps.filter((x) => x.outcome === 'no_violation' && now - x.t < DAY).length;
+  if (recentFalse >= 3) return { ok: false, error: 'Several of your recent reports found no problem, so reporting is paused for a day.' };
   const r = new Rng(hashInts(WORLD_SEED, hashStr(L.id), 0x2e9));
   useGame.setState((s) => {
     s.reports.unshift({ listingId: L.id, t: now, reason, outcome: 'pending', decideAt: now + r.float(0.6, 1.8) * MIN });

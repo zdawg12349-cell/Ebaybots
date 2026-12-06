@@ -60,6 +60,9 @@ const KEYWORDS: [RegExp, number, string][] = [
   [/\bdent(ed)?\b|\bscratche?s?\b/i, 0.95, 'mentions scratches/dents'],
 ];
 
+/** All the positive selling words together can add at most this much to what bots will pay. */
+export const MAX_KEYWORD_BOOST = 1.08;
+
 const compCache = new Map<string, number>();
 
 /** Average sold price over the last 30 days for this item + condition group. */
@@ -83,12 +86,25 @@ export function valueListing(sig: ListingSignals): Valuation {
   let value = fair * 0.5 + comps * 0.5;
   const factors: Factor[] = [];
   const text = `${sig.title} ${sig.description}`;
+  // Selling words: buyers give a little credit for them, but only when they fit the stated
+  // condition, and only so much in total. Stuffing a description with buzzwords looks spammy.
+  let boost = 1;
+  let buzz = 0;
   for (const [re, mult, label] of KEYWORDS) {
-    if (re.test(text)) {
-      if (mult > 1 && sig.condition === 'PARTS') continue;
-      factors.push({ label, mult });
-    }
+    if (!re.test(text)) continue;
+    if (mult > 1) {
+      if (sig.condition === 'PARTS') continue;
+      if (/sealed/.test(label) && sig.condition !== 'NEW_IN_BOX') continue;
+      if (/mint/.test(label) && !(sig.condition === 'NEW_IN_BOX' || sig.condition === 'NEW_OTHER' || sig.condition === 'LIKE_NEW')) continue;
+      buzz++;
+      const room = MAX_KEYWORD_BOOST / boost;
+      if (room <= 1.0005) continue;
+      const m = Math.min(mult, room);
+      boost *= m;
+      factors.push({ label, mult: Math.round(m * 1000) / 1000 });
+    } else factors.push({ label, mult });
   }
+  if (buzz > 4) factors.push({ label: 'keyword-stuffed description', mult: 0.96 });
   // photos
   if (sig.photos === 0) factors.push({ label: sig.stockPhoto ? 'stock photo only' : 'no photos', mult: 0.82 });
   else if (sig.photos === 1) factors.push({ label: 'only 1 photo', mult: 0.92 });

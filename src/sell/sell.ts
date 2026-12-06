@@ -92,6 +92,22 @@ export function validateSellForm(f: SellForm): SellErrors {
   return e;
 }
 
+/**
+ * Can this inventory item be listed right now? Only something the player still owns, that
+ * isn't already listed, sold, or on its way back in a return.
+ */
+export function listableBlocker(invId: string | null | undefined): string | null {
+  if (!invId) return 'Pick an item from your inventory to sell.';
+  const st = useGame.getState();
+  const inv = st.inventory.find((i) => i.id === invId);
+  if (!inv) return 'That item is no longer in your inventory.';
+  if (inv.soldAt || st.sales.some((x) => x.invId === invId && x.status !== 'cancelled' && x.status !== 'returned')) return 'You’ve already sold this item.';
+  if (st.listings.some((l) => l.invId === invId && l.status === 'active')) return 'This item is already listed.';
+  const p = inv.purchaseId ? st.purchases.find((x) => x.id === inv.purchaseId) : undefined;
+  if (p && (p.decision === 'return_open' || p.decision === 'returned' || p.decision === 'refunded')) return 'This item has a return open, so it can’t be listed.';
+  return null;
+}
+
 function truthFor(f: SellForm): Truth {
   const inv = f.invId ? useGame.getState().inventory.find((i) => i.id === f.invId) : null;
   if (inv) return { condition: inv.condition, scam: inv.scam, missing: [...inv.missing], mistaken: false, wrongItemId: inv.wrongItemId, broken: inv.broken };
@@ -101,6 +117,8 @@ function truthFor(f: SellForm): Truth {
 
 export function createListing(f: SellForm, draftId?: string): { ok: boolean; id?: string; errors?: SellErrors } {
   const errors = validateSellForm(f);
+  const blocked = listableBlocker(f.invId);
+  if (blocked) errors.limits = blocked;
   if (Object.keys(errors).length) return { ok: false, errors };
   const now = simNow();
   const item = getItem(f.itemId!);
@@ -133,8 +151,8 @@ export function createListing(f: SellForm, draftId?: string): { ok: boolean; id?
       end: isBin ? now + BIN_DURATION_DAYS * DAY : now + f.durationMin * MIN,
       photos: f.photoIds.length,
       stockPhoto: f.photoIds.length === 0,
-      promoted: f.promote,
-      promoRate: f.promote ? f.promoRate : 0,
+      promoted: false,
+      promoRate: 0,
       refurbished: false,
       watchersBase: 0,
       viewsBase: 0,
@@ -226,20 +244,6 @@ export function revisePrice(id: string, newPrice: number): { ok: boolean; error?
     if (x.autoDecline >= newPrice) x.autoDecline = 0;
   });
   return { ok: true };
-}
-
-export function togglePromote(id: string, rate?: number): void {
-  useGame.setState((s) => {
-    const x = s.listings.find((l) => l.id === id);
-    if (!x || x.status !== 'active') return;
-    if (rate !== undefined) {
-      x.promoted = rate > 0;
-      x.promoRate = rate;
-    } else {
-      x.promoted = !x.promoted;
-      x.promoRate = x.promoted ? x.promoRate || 4 : 0;
-    }
-  });
 }
 
 export function sendOfferToWatchers(id: string, price: number): { ok: boolean; error?: string } {
@@ -366,8 +370,10 @@ export function leaveBuyerFeedback(saleId: string): void {
   const sale = st.sales.find((x) => x.id === saleId);
   if (!sale || sale.feedbackLeft) return;
   const now = simNow();
+  if (st.feedback.some((f) => f.id === `fbme_${saleId}`)) return;
   const fb: FeedbackEntry = {
-    id: `fb${now.toString(36)}${Math.floor(Math.random() * 999)}`,
+    id: `fbme_${saleId}`,
+    saleId,
     t: now,
     from: ME,
     to: sale.buyerId,

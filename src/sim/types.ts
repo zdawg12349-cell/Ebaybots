@@ -1,4 +1,5 @@
 import type { Condition } from '../catalog/types';
+import type { SimState } from './auctionSim';
 
 export type Format = 'auction' | 'bin';
 
@@ -89,6 +90,12 @@ export interface UserListing extends Listing {
   soldTo: string | null;
   /** bot bids on my auctions */
   bids: AuctionBid[];
+  /** my auction's bidders and their plans (who comes back when) */
+  sim?: SimState;
+  /** a paid promotion package */
+  promo?: { plan: 'boost' | 'spotlight' | 'featured' | 'premium'; boughtAt: number; until: number; paid: number };
+  /** bots that watched it while I was away, and when they'll come back to decide */
+  pendingBuyers?: { id: string; at: number }[];
   categoryId: string;
   lastBotCheck: number;
   /** "Send offer to watchers" */

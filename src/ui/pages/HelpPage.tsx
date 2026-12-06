@@ -34,6 +34,7 @@ import {
   X,
   CircleCheck,
   type LucideIcon,
+  Megaphone,
 } from 'lucide-react';
 import { ARTICLES, ARTICLE_BY_ID, GROUPS, POPULAR, searchHelp, tokens, type Block, type HelpArticle } from './help/articles';
 import { Breadcrumbs, Disclosure, Kbd, SimNotice } from '../components/ui';
@@ -74,6 +75,7 @@ const ICONS: Record<string, LucideIcon> = {
   Users,
   Keyboard,
   Accessibility,
+  Megaphone,
 };
 
 const GROUP_ICON: Record<string, LucideIcon> = {

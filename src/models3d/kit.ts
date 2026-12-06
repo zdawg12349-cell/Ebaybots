@@ -604,6 +604,337 @@ export function filmTexture(): THREE.Texture {
   });
 }
 
+/* ───────────────────────── organic geometry ───────────────────────── */
+
+export interface ShellOpts {
+  /** height of the surface above `base` at a point (x, z) of the footprint */
+  height: (x: number, z: number) => number;
+  /** y of the rim, where the dome meets the side wall */
+  base?: number;
+  /** straight side wall below the rim, down to the flat underside */
+  skirt?: number;
+  /** superellipse exponent of the dome's falloff to the rim: 2 = round, 4 = boxy */
+  n?: number;
+  rings?: number;
+}
+
+/**
+ * A closed domed shell over a star-shaped footprint (points in XZ, e.g. from
+ * Kit.smooth): the shape of a mouse, a controller body, a pebble. The surface rises from
+ * the rim with a vertical tangent, so edges come out rounded rather than bevelled, and the
+ * underside is flat. UVs are planar from above so wear maps and decals land sensibly.
+ */
+export function shellGeometry(outline0: [number, number][], o: ShellOpts): THREE.BufferGeometry {
+  // drop a repeated closing point, and wind the footprint so the dome faces up
+  let outline = outline0.slice();
+  const [fx, fz] = outline[0];
+  const [lx, lz] = outline[outline.length - 1];
+  if (Math.hypot(fx - lx, fz - lz) < 1e-7) outline.pop();
+  let area = 0;
+  for (let i = 0; i < outline.length; i++) {
+    const [x1, z1] = outline[i];
+    const [x2, z2] = outline[(i + 1) % outline.length];
+    area += x1 * z2 - x2 * z1;
+  }
+  if (area > 0) outline = outline.reverse();
+  const N = outline.length;
+  const R = o.rings ?? 18;
+  const n = o.n ?? 2.4;
+  const base = o.base ?? 0;
+  const skirt = o.skirt ?? 0;
+  let cx = 0;
+  let cz = 0;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const [x, z] of outline) {
+    cx += x / N;
+    cz += z / N;
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minZ = Math.min(minZ, z);
+    maxZ = Math.max(maxZ, z);
+  }
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  const push = (x: number, y: number, z: number) => {
+    pos.push(x, y, z);
+    uv.push((x - minX) / (maxX - minX || 1), (z - minZ) / (maxZ - minZ || 1));
+  };
+  // rings from the crown (s = 0) to the rim (s = 1), denser toward the rim where it curves
+  const ringS: number[] = [];
+  for (let j = 0; j <= R; j++) ringS.push(Math.sin(((j / R) * Math.PI) / 2));
+  for (const s of ringS)
+    for (let i = 0; i < N; i++) {
+      const x = cx + (outline[i][0] - cx) * s;
+      const z = cz + (outline[i][1] - cz) * s;
+      const f = s >= 1 ? 0 : Math.pow(1 - Math.pow(s, n), 1 / n);
+      push(x, base + Math.max(0, o.height(x, z)) * f, z);
+    }
+  let rows = R + 1;
+  if (skirt > 0) {
+    for (const t of [0.5, 1]) for (let i = 0; i < N; i++) push(outline[i][0], base - skirt * t, outline[i][1]);
+    rows += 2;
+  }
+  for (let j = 0; j < rows - 1; j++)
+    for (let i = 0; i < N; i++) {
+      const a = j * N + i;
+      const b = j * N + ((i + 1) % N);
+      const c2 = (j + 1) * N + i;
+      const d = (j + 1) * N + ((i + 1) % N);
+      idx.push(a, c2, b, b, c2, d);
+    }
+  // flat underside
+  const bottomY = base - skirt;
+  const centre = pos.length / 3;
+  push(cx, bottomY, cz);
+  const ringStart = pos.length / 3;
+  for (let i = 0; i < N; i++) push(outline[i][0], bottomY, outline[i][1]);
+  for (let i = 0; i < N; i++) idx.push(centre, ringStart + ((i + 1) % N), ringStart + i);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+export interface LoftSection {
+  y: number;
+  /** width (x) and depth (z) of the rounded rectangle at this height */
+  w: number;
+  d: number;
+  /** corner radius */
+  r: number;
+  /** centre offset in z (lets a body lean or bulge forward) */
+  z?: number;
+}
+
+/**
+ * A body lofted through rounded-rectangle cross-sections, bottom to top: tapered
+ * bags, towers, bottles with shoulders. Sections are joined smoothly; ends are capped.
+ */
+export function loftGeometry(sections0: LoftSection[], cornerSegs = 8, caps: { top?: boolean; bottom?: boolean } = {}, sub = 3): THREE.BufferGeometry {
+  // smooth the profile: Catmull-Rom through the given sections, `sub` rings per span
+  const sections: LoftSection[] = [];
+  const S = sections0;
+  const cr = (p0: number, p1: number, p2: number, p3: number, t: number) => 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
+  for (let j = 0; j < S.length - 1; j++) {
+    const s0 = S[Math.max(0, j - 1)];
+    const s1 = S[j];
+    const s2 = S[j + 1];
+    const s3 = S[Math.min(S.length - 1, j + 2)];
+    const n = S.length === 2 ? 1 : sub;
+    for (let q = 0; q < n; q++) {
+      const t = q / n;
+      const f = (k: 'y' | 'w' | 'd' | 'r') => cr(s0[k], s1[k], s2[k], s3[k], t);
+      sections.push({ y: s1.y + (s2.y - s1.y) * t, w: f('w'), d: f('d'), r: Math.max(1e-5, f('r')), z: cr(s0.z ?? 0, s1.z ?? 0, s2.z ?? 0, s3.z ?? 0, t) });
+    }
+  }
+  sections.push(S[S.length - 1]);
+  // each ring: corners of `cornerSegs` steps joined by straight runs split into a few
+  // steps, with the outward normal of every point known exactly
+  const EDGE = 3;
+  const ringPts = (s: LoftSection): { p: [number, number][]; n: [number, number][] } => {
+    const p: [number, number][] = [];
+    const n: [number, number][] = [];
+    const r = Math.max(1e-5, Math.min(s.r, s.w / 2 - 1e-5, s.d / 2 - 1e-5));
+    const hx = s.w / 2 - r;
+    const hz = s.d / 2 - r;
+    const zc = s.z ?? 0;
+    const corners: [number, number, number][] = [
+      [hx, hz, 0],
+      [-hx, hz, Math.PI / 2],
+      [-hx, -hz, Math.PI],
+      [hx, -hz, (3 * Math.PI) / 2],
+    ];
+    corners.forEach(([ox, oz, a0], ci) => {
+      for (let q = 0; q <= cornerSegs; q++) {
+        const a = a0 + (q / cornerSegs) * (Math.PI / 2);
+        p.push([ox + Math.cos(a) * r, zc + oz + Math.sin(a) * r]);
+        n.push([Math.cos(a), Math.sin(a)]);
+      }
+      // straight run to the next corner
+      const [nx, nz, na] = corners[(ci + 1) % 4];
+      const a1 = a0 + Math.PI / 2;
+      const from: [number, number] = [ox + Math.cos(a1) * r, zc + oz + Math.sin(a1) * r];
+      const to: [number, number] = [nx + Math.cos(na) * r, zc + nz + Math.sin(na) * r];
+      for (let e = 1; e < EDGE; e++) {
+        const t = e / EDGE;
+        p.push([from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]);
+        n.push([Math.cos(a1), Math.sin(a1)]);
+      }
+    });
+    return { p, n };
+  };
+  const rings = sections.map(ringPts);
+  const N = rings[0].p.length;
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  // u by arc length round the ring (so textures don't stretch on the flat sides), v by height
+  rings.forEach((ring, j) => {
+    const y = sections[j].y;
+    let perim = 0;
+    const acc = [0];
+    for (let i = 1; i <= N; i++) {
+      const [x0, z0] = ring.p[i - 1];
+      const [x1, z1] = ring.p[i % N];
+      perim += Math.hypot(x1 - x0, z1 - z0);
+      acc.push(perim);
+    }
+    // the profile's slope here, from the neighbouring rings
+    const jp = Math.min(rings.length - 1, j + 1);
+    const jm = Math.max(0, j - 1);
+    for (let i = 0; i <= N; i++) {
+      const ii = i % N;
+      const [x, z] = ring.p[ii];
+      const [nx, nz] = ring.n[ii];
+      const dy = sections[jp].y - sections[jm].y || 1e-6;
+      const dOut = (rings[jp].p[ii][0] - rings[jm].p[ii][0]) * nx + (rings[jp].p[ii][1] - rings[jm].p[ii][1]) * nz;
+      const ny = -dOut / dy;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      pos.push(x, y, z);
+      nor.push(nx / len, ny / len, nz / len);
+      uv.push(acc[i] / perim, j / (rings.length - 1));
+    }
+  });
+  const R = N + 1; // a seam column so u can run 0..1
+  for (let j = 0; j < rings.length - 1; j++)
+    for (let i = 0; i < N; i++) {
+      const a = j * R + i;
+      const b = j * R + i + 1;
+      const c = (j + 1) * R + i;
+      const d = (j + 1) * R + i + 1;
+      idx.push(a, c, b, b, c, d);
+    }
+  const cap = (j: number, up: boolean) => {
+    const s = sections[j];
+    const c = pos.length / 3;
+    pos.push(0, s.y, s.z ?? 0);
+    nor.push(0, up ? 1 : -1, 0);
+    uv.push(0.5, 0.5);
+    const start = pos.length / 3;
+    for (const [x, z] of rings[j].p) {
+      pos.push(x, s.y, z);
+      nor.push(0, up ? 1 : -1, 0);
+      uv.push(0.5 + x / (s.w || 1), 0.5 + (z - (s.z ?? 0)) / (s.d || 1));
+    }
+    for (let i = 0; i < N; i++) {
+      const a = start + i;
+      const b = start + ((i + 1) % N);
+      if (up) idx.push(c, b, a);
+      else idx.push(c, a, b);
+    }
+  };
+  if (caps.bottom !== false) cap(0, false);
+  if (caps.top !== false) cap(rings.length - 1, true);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
+
+/**
+ * A closed surface through a sequence of rings (each a closed loop of points, all with the
+ * same count), capped at both ends: sweeps of varying cross-section such as a vertical
+ * mouse, a grip or a handle. UVs run around (u) and along (v).
+ */
+export function ringsGeometry(rings: Vec3[][], caps: boolean | { top?: boolean; bottom?: boolean } = true): THREE.BufferGeometry {
+  const capBottom = caps === true || (typeof caps === 'object' && caps.bottom !== false);
+  const capTop = caps === true || (typeof caps === 'object' && caps.top !== false);
+  const N = rings[0].length;
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  rings.forEach((ring, j) =>
+    ring.forEach(([x, y, z], i) => {
+      pos.push(x, y, z);
+      uv.push(i / N, j / (rings.length - 1));
+    }),
+  );
+  for (let j = 0; j < rings.length - 1; j++)
+    for (let i = 0; i < N; i++) {
+      const a = j * N + i;
+      const b = j * N + ((i + 1) % N);
+      const c = (j + 1) * N + i;
+      const d = (j + 1) * N + ((i + 1) % N);
+      idx.push(a, b, c, b, d, c);
+    }
+  for (const [j, flip] of [
+    [0, true],
+    [rings.length - 1, false],
+  ] as const) {
+    if (j === 0 ? !capBottom : !capTop) continue;
+    {
+      const ring = rings[j];
+      const cen = ring.reduce((acc, p) => [acc[0] + p[0] / N, acc[1] + p[1] / N, acc[2] + p[2] / N], [0, 0, 0]);
+      const ci = pos.length / 3;
+      pos.push(...cen);
+      uv.push(0.5, j ? 1 : 0);
+      for (let i = 0; i < N; i++) {
+        const a = j * N + i;
+        const b = j * N + ((i + 1) % N);
+        if (flip) idx.push(ci, b, a);
+        else idx.push(ci, a, b);
+      }
+    }
+  }
+  // face outward whichever way the rings run: a closed surface has positive signed volume
+  let vol = 0;
+  for (let t = 0; t < idx.length; t += 3) {
+    const [a, b, c] = [idx[t] * 3, idx[t + 1] * 3, idx[t + 2] * 3];
+    vol += pos[a] * (pos[b + 1] * pos[c + 2] - pos[b + 2] * pos[c + 1]) - pos[a + 1] * (pos[b] * pos[c + 2] - pos[b + 2] * pos[c]) + pos[a + 2] * (pos[b] * pos[c + 1] - pos[b + 1] * pos[c]);
+  }
+  if (vol < 0) for (let t = 0; t < idx.length; t += 3) [idx[t + 1], idx[t + 2]] = [idx[t + 2], idx[t + 1]];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** A perforated or slotted vent grille (dark holes on transparent), tiled. */
+export function grilleTexture(kind: 'holes' | 'slots' | 'hex', density = 24): THREE.Texture {
+  return cached(`grille:${kind}:${density}`, () => {
+    const S = 256;
+    const [c, g] = makeCanvas(S);
+    g.clearRect(0, 0, S, S);
+    const step = S / density;
+    g.fillStyle = 'rgba(8,8,10,0.92)';
+    for (let y = 0; y < density; y++)
+      for (let x = 0; x < density; x++) {
+        const ox = kind === 'slots' ? 0 : (y % 2) * step * 0.5;
+        if (kind === 'slots') {
+          if (x % 4 !== 0) continue;
+          roundRect(g, x * step + step * 0.3, y * step * 1 + step * 0.15, step * 3.2, step * 0.55, step * 0.27);
+          g.fill();
+        } else if (kind === 'hex') {
+          g.beginPath();
+          for (let a = 0; a < 6; a++) {
+            const t = (a / 6) * Math.PI * 2 + Math.PI / 6;
+            g.lineTo(x * step + ox + step / 2 + Math.cos(t) * step * 0.38, y * step + step / 2 + Math.sin(t) * step * 0.38);
+          }
+          g.closePath();
+          g.fill();
+        } else {
+          g.beginPath();
+          g.arc(x * step + ox + step / 2, y * step + step / 2, step * 0.3, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+    const t = canvasTex(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    return t;
+  });
+}
+
 /* ───────────────────────── the kit ───────────────────────── */
 
 export interface KitOpts {
@@ -855,6 +1186,86 @@ export class Kit {
     const m = this.add(new THREE.PlaneGeometry(w, h), mat, pos, rot, parent);
     m.castShadow = false;
     return m;
+  }
+
+  /** Domed organic shell over a footprint outline in XZ (see shellGeometry). */
+  shell(outline: [number, number][], o: ShellOpts, mat: THREE.Material, pos: Vec3 = [0, 0, 0], rot: Vec3 = [0, 0, 0], parent?: THREE.Object3D, scale?: Vec3): THREE.Mesh {
+    return this.add(shellGeometry(outline, { rings: this.hq ? 22 : 12, ...o }), mat, pos, rot, parent, scale);
+  }
+
+  /** Closed surface through a sequence of equal-count rings (see ringsGeometry). */
+  rings(rings: Vec3[][], mat: THREE.Material, caps: boolean | { top?: boolean; bottom?: boolean } = true, parent?: THREE.Object3D): THREE.Mesh {
+    return this.add(ringsGeometry(rings, caps), mat, [0, 0, 0], [0, 0, 0], parent);
+  }
+
+  /** Body lofted through rounded-rectangle sections (see loftGeometry). */
+  loft(sections: LoftSection[], mat: THREE.Material, pos: Vec3 = [0, 0, 0], rot: Vec3 = [0, 0, 0], parent?: THREE.Object3D, caps: { top?: boolean; bottom?: boolean } = {}): THREE.Mesh {
+    return this.add(loftGeometry(sections, this.hq ? 8 : 4, caps, this.hq ? 4 : 2), mat, pos, rot, parent);
+  }
+
+  /**
+   * Height of a mesh's top surface at (x, z), in the mesh's parent space: for laying
+   * seams, buttons and decals onto curved shells. Falls back to `fallback` off the mesh.
+   */
+  surfaceY(mesh: THREE.Mesh, x: number, z: number, fallback = 0): number {
+    mesh.updateMatrix();
+    const inv = mesh.matrix.clone().invert();
+    const o = new THREE.Vector3(x, 10, z).applyMatrix4(inv);
+    const dir = new THREE.Vector3(0, -1, 0).transformDirection(inv);
+    const ray = new THREE.Raycaster(o, dir);
+    const geo = mesh.geometry;
+    const probe = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    const hit = ray.intersectObject(probe, false)[0];
+    if (!hit) return fallback;
+    return hit.point.applyMatrix4(mesh.matrix).y;
+  }
+
+  /** Upward surface normal of a mesh's top at (x, z), by finite differences of surfaceY. */
+  surfaceNormal(mesh: THREE.Mesh, x: number, z: number, h = 0.0015): THREE.Vector3 {
+    const y0 = this.surfaceY(mesh, x, z);
+    const yz1 = this.surfaceY(mesh, x, z + h, y0);
+    const yz0 = this.surfaceY(mesh, x, z - h, y0);
+    const yx1 = this.surfaceY(mesh, x + h, z, y0);
+    const yx0 = this.surfaceY(mesh, x - h, z, y0);
+    return new THREE.Vector3(-(yx1 - yx0) / (2 * h), 1, -(yz1 - yz0) / (2 * h)).normalize();
+  }
+
+  /**
+   * Sit an object on a mesh's top surface at (x, z): its local +y follows the surface
+   * normal, `spin` turns it about that normal, `lift` raises it off the surface.
+   */
+  place<T extends THREE.Object3D>(mesh: THREE.Mesh, obj: T, x: number, z: number, lift = 0, spin = 0): T {
+    const n = this.surfaceNormal(mesh, x, z);
+    const y = this.surfaceY(mesh, x, z);
+    obj.position.set(x, y, z).addScaledVector(n, lift);
+    obj.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), spin));
+    return obj;
+  }
+
+  /** A flat decal plane facing +y (for place()). */
+  flat(w: number, d: number, mat: THREE.Material, parent: THREE.Object3D = this.root): THREE.Mesh {
+    const g = new THREE.PlaneGeometry(w, d);
+    g.rotateX(-Math.PI / 2);
+    const m = this.add(g, mat, [0, 0, 0], [0, 0, 0], parent);
+    m.castShadow = false;
+    return m;
+  }
+
+  /** A seam or groove line laid along a mesh's top surface through (x, z) points. */
+  seam(mesh: THREE.Mesh, pts: [number, number][], radius: number, mat: THREE.Material, lift = 0, parent?: THREE.Object3D): THREE.Mesh {
+    const path: Vec3[] = pts.map(([x, z]) => [x, this.surfaceY(mesh, x, z) + lift, z]);
+    return this.tube(path, radius, mat, false, parent);
+  }
+
+  /** A vent grille decal: tiled holes over whatever surface it sits on. */
+  grille(kind: Parameters<typeof grilleTexture>[0], w: number, h: number, cell: number): THREE.MeshStandardMaterial {
+    return this.memo(`gr:${kind}:${w.toFixed(3)}:${h.toFixed(3)}:${cell.toFixed(4)}`, () => {
+      const density = kind === 'slots' ? 16 : 24;
+      const t = grilleTexture(kind, density).clone();
+      t.needsUpdate = true;
+      t.repeat.set(w / (cell * density), h / (cell * density));
+      return new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: 0.8, metalness: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+    });
   }
 
   /** Register a part that may be missing on worn/for-parts units. */

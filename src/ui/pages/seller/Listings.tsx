@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Eye, Heart, HandCoins, Gavel, ShoppingCart, Megaphone, Pencil, Send, XCircle, Search, RotateCw, Tag, Plus } from 'lucide-react';
 import { useGame, toast } from '../../../store/game';
 import { useNow } from '../../../store/clock';
-import { endListing, togglePromote } from '../../../sell/sell';
+import { endListing } from '../../../sell/sell';
+import { activePromo } from '../../../sell/promote';
 import { auctionFor } from '../../../sim/market';
 import { coverPhoto } from '../../../images/photos';
 import { CONDITION_LABEL } from '../../../catalog';
@@ -11,7 +12,7 @@ import type { UserListing } from '../../../sim/types';
 import { ItemImage } from '../../components/ItemImage';
 import { Countdown, EmptyState, Modal } from '../../components/ui';
 import { HubHeader } from './SellerHub';
-import { ReviseModal, PromoteModal, WatchersOfferModal } from './shared';
+import { ReviseModal, WatchersOfferModal } from './shared';
 import { money, ago, cx, dateTime } from '../../format';
 
 type Sort = 'ending' | 'newest' | 'price_desc' | 'price_asc' | 'watchers' | 'views';
@@ -26,6 +27,7 @@ const SORTS: [Sort, string][] = [
 
 export function ActiveListings() {
   const now = useNow(1000);
+  const nav = useNavigate();
   const all = useGame((s) => s.listings);
   const offers = useGame((s) => s.botOffers);
   const vacation = useGame((s) => s.settings.vacation);
@@ -33,7 +35,7 @@ export function ActiveListings() {
   const [fmt, setFmt] = useState<'all' | 'bin' | 'auction'>('all');
   const [sort, setSort] = useState<Sort>('ending');
   const [sel, setSel] = useState<Set<string>>(new Set());
-  const [modal, setModal] = useState<{ kind: 'revise' | 'promote' | 'watchers' | 'end'; L: UserListing } | null>(null);
+  const [modal, setModal] = useState<{ kind: 'revise' | 'watchers' | 'end'; L: UserListing } | null>(null);
   const [bulkEnd, setBulkEnd] = useState(false);
 
   const active = all.filter((l) => l.status === 'active');
@@ -130,25 +132,6 @@ export function ActiveListings() {
             </label>
             {selected.length > 0 && (
               <>
-                <button
-                  className="btn-secondary btn-sm"
-                  onClick={() => {
-                    selected.forEach((L) => togglePromote(L.id, Math.max(5, L.promoRate)));
-                    toast(`Promoted ${selected.length} listing${selected.length === 1 ? '' : 's'}`, 'Ad rate 5% (or your current rate if higher).', 'success');
-                    setSel(new Set());
-                  }}
-                >
-                  <Megaphone size={14} /> Promote at 5%
-                </button>
-                <button
-                  className="btn-secondary btn-sm"
-                  onClick={() => {
-                    selected.forEach((L) => L.promoted && togglePromote(L.id, 0));
-                    setSel(new Set());
-                  }}
-                >
-                  Stop promoting
-                </button>
                 <button className="btn-ghost btn-sm text-bb-red" onClick={() => setBulkEnd(true)}>
                   <XCircle size={14} /> End listings
                 </button>
@@ -180,7 +163,7 @@ export function ActiveListings() {
                             {L.format === 'auction' ? 'Auction' : 'Buy It Now'}
                           </span>
                           <span>· {CONDITION_LABEL[L.condition]}</span>
-                          {L.promoted && <span className="badge bg-bb-violet/15 text-bb-violet">Promoted {L.promoRate}%</span>}
+                          {activePromo(L, now) && <span className="badge bg-bb-violet/15 text-bb-violet">{activePromo(L, now)!.name} promotion</span>}
                           {wo && <span className="badge bg-bb-teal/15 text-bb-teal">Watcher offer {money(wo.price)}</span>}
                         </div>
                         <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-fg-2">
@@ -221,7 +204,7 @@ export function ActiveListings() {
                             <Pencil size={15} />
                           </IconBtn>
                         )}
-                        <IconBtn label={L.promoted ? 'Edit promotion' : 'Promote'} onClick={() => setModal({ kind: 'promote', L })} active={L.promoted}>
+                        <IconBtn label={activePromo(L, now) ? 'Upgrade promotion' : 'Promote'} onClick={() => nav(`/promote/${L.id}`)} active={!!activePromo(L, now)}>
                           <Megaphone size={15} />
                         </IconBtn>
                         {L.format === 'bin' && (
@@ -242,7 +225,6 @@ export function ActiveListings() {
         </>
       )}
       {modal?.kind === 'revise' && <ReviseModal L={modal.L} open onClose={() => setModal(null)} />}
-      {modal?.kind === 'promote' && <PromoteModal L={modal.L} open onClose={() => setModal(null)} />}
       {modal?.kind === 'watchers' && <WatchersOfferModal L={modal.L} open onClose={() => setModal(null)} />}
       <Modal
         open={modal?.kind === 'end' || bulkEnd}

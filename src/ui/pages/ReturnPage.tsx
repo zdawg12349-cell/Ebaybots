@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ShieldCheck, Camera, X, AlertTriangle, PackageOpen, Info } from 'lucide-react';
 import { useGame, nextId, toast } from '../../store/game';
-import { canOpenCase, openCase } from '../../returns/cases';
+import { canOpenCase, openCase, returnBlocker } from '../../returns/cases';
 import { savePhoto } from '../../lib/persist';
 import { CASE_REASON_LABEL, type CaseReason } from '../../store/types';
 import { CONDITION_LABEL } from '../../catalog';
@@ -68,6 +68,18 @@ export default function ReturnPage() {
         You can start a return once the item is delivered.{' '}
         <Link to={`/order/${p.id}`} className="link">
           Track it
+        </Link>
+        .
+      </>
+    ) : returnBlocker(p) === 'window' ? (
+      'The 30-day return window for this purchase has closed.'
+    ) : returnBlocker(p) === 'sold' ? (
+      'You’ve sold this item, so it can’t be returned.'
+    ) : returnBlocker(p) === 'listed' ? (
+      <>
+        This item is listed for sale. End the listing first if you want to return it.{' '}
+        <Link to="/sh/active" className="link">
+          Your listings
         </Link>
         .
       </>

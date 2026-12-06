@@ -188,22 +188,23 @@ describe('game loop', () => {
     const now = simNow();
     const w = world();
     const L = w.current.find((x) => x.format === 'bin' && w.isActive(x, now) && x.price > 30)!;
-    const f = {
-      ...sellFormFromInventory({
-        id: 'x',
-        itemId: L.itemId,
-        condition: 'USED',
-        missing: [],
-        scam: null,
-        wrongItemId: null,
-        broken: false,
-        costBasis: 0,
-        acquiredAt: now,
-        source: 'closet',
-        title: 't',
-      } as never),
-      invId: null,
-    };
+    const inv = {
+      id: 'x-test-item',
+      itemId: L.itemId,
+      condition: 'USED',
+      missing: [],
+      scam: null,
+      wrongItemId: null,
+      broken: false,
+      costBasis: 0,
+      acquiredAt: now,
+      source: 'closet',
+      title: 't',
+    } as never;
+    useGame.setState((s) => {
+      s.inventory.push(inv);
+    });
+    const f = sellFormFromInventory(inv);
     f.description = 'Used but works great, tested. Light scratches on the back, see photos. Ships fast!';
     f.price = String(Math.round(Number(f.price) * 0.8));
     const cr = createListing(f);

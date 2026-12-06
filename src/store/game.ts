@@ -134,6 +134,33 @@ export function addLedger(type: LedgerType, amount: number, memo: string, ref?: 
   });
 }
 
+/**
+ * Refund (part of) a purchase to the player. The part paid with BotBucks comes back as
+ * BotBucks, the rest as balance; and the BotBucks the purchase earned are taken back in the
+ * same proportion (from BotBucks first, then from the balance), so buying and returning never
+ * makes money.
+ */
+export function refundPurchaseMoney(purchaseId: string, amount: number, memo: string, ref?: string): void {
+  const p = useGame.getState().purchases.find((x) => x.id === purchaseId);
+  amount = Math.round(amount * 100) / 100;
+  if (!p || amount <= 0) return;
+  const frac = Math.min(1, amount / Math.max(0.01, p.price + p.shipping));
+  const bbBack = Math.min(amount, Math.round((p.bbUsed ?? 0) * frac * 100) / 100);
+  const claw = Math.round((p.bbEarned ?? 0) * frac * 100) / 100;
+  const cash = Math.round((amount - bbBack) * 100) / 100;
+  if (cash > 0) addLedger('refund_in', cash, memo, ref);
+  let fromWallet = 0;
+  useGame.setState((s) => {
+    const x = s.purchases.find((y) => y.id === purchaseId)!;
+    x.bbUsed = Math.round(((x.bbUsed ?? 0) - bbBack) * 100) / 100;
+    x.bbEarned = Math.round(((x.bbEarned ?? 0) - claw) * 100) / 100;
+    const bb = s.botbucks + bbBack - claw;
+    if (bb < 0) fromWallet = Math.round(-bb * 100) / 100;
+    s.botbucks = Math.max(0, Math.round(bb * 100) / 100);
+  });
+  if (fromWallet > 0) addLedger('refund_out', -fromWallet, `BotBucks earned on a refunded purchase reversed · ${p.title}`, ref);
+}
+
 type Toast = { id: number; title: string; body?: string; kind: 'info' | 'success' | 'warn' | 'error'; link?: string };
 type ToastListener = (t: Toast) => void;
 const toastListeners = new Set<ToastListener>();

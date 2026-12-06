@@ -1,7 +1,7 @@
-import { useGame, addLedger, notify, money } from '../store/game';
+import { useGame, notify, money, refundPurchaseMoney } from '../store/game';
 import type { Purchase, ShipStatus } from '../store/types';
 import { statusAt, STATUS_LABEL } from './shipping';
-import { sellerLeavesBuyerFeedback } from '../inventory/inventory';
+import { scheduleSellerFeedback, sellerLeavesBuyerFeedback } from '../inventory/inventory';
 
 /** The exact delivery notification required by the spec. */
 export const DELIVERED_TEXT = '📦 Your package has arrived! Unbox it now.';
@@ -12,6 +12,7 @@ const AUTH_FAIL = new Set(['knockoff', 'printout', 'bricks', 'empty', 'wrong_mod
 export function processPurchases(now: number, quiet = false): void {
   const st = useGame.getState();
   for (const p of st.purchases) {
+    if (p.status === 'delivered' && p.sellerFeedbackAt && !p.feedbackFromSeller && now >= p.sellerFeedbackAt) sellerLeavesBuyerFeedback(p.id);
     if (p.status === 'delivered' || p.status === 'auth_failed' || p.status === 'cancelled') continue;
     let next: ShipStatus = statusAt(p.timeline, now);
     // authentication center: counterfeits & scams never leave it
@@ -26,7 +27,7 @@ export function processPurchases(now: number, quiet = false): void {
     });
     if (next === 'auth_failed') {
       const amt = Math.round((p.price + p.shipping) * 100) / 100;
-      addLedger('refund_in', amt, `Authenticity Guarantee refund · ${p.title}`, p.id);
+      refundPurchaseMoney(p.id, amt, `Authenticity Guarantee refund · ${p.title}`, p.id);
       useGame.setState((s) => {
         const x = s.purchases.find((y) => y.id === p.id)!;
         x.decision = 'refunded';
@@ -41,7 +42,7 @@ export function processPurchases(now: number, quiet = false): void {
     }
     if (next === 'delivered') {
       notify('delivered', DELIVERED_TEXT, p.title, `/unbox/${p.id}`);
-      sellerLeavesBuyerFeedback(useGame.getState().purchases.find((y) => y.id === p.id) as Purchase);
+      scheduleSellerFeedback(useGame.getState().purchases.find((y) => y.id === p.id) as Purchase, now);
       continue;
     }
     if (quiet) continue;

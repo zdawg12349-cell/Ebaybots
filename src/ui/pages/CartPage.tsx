@@ -4,12 +4,13 @@ import { cartRows, removeFromCart, toggleSaveForLater, type CartRow } from '../.
 import { sellerOf } from '../../sim/market';
 import { useGame } from '../../store/game';
 import { useNow } from '../../store/clock';
+import { simNow } from '../../store/game';
 import { CONDITION_SHORT } from '../../catalog';
 import { coverPhoto } from '../../images/photos';
 import { ItemImage } from '../components/ItemImage';
 import { EmptyState, TopRatedBadge } from '../components/ui';
 import { useTitle } from '../hooks';
-import { money, cx } from '../format';
+import { money, cx, timeLeft } from '../format';
 import { round2 } from '../../pricing/market';
 
 export default function CartPage() {
@@ -125,7 +126,7 @@ function Line({ r }: { r: CartRow }) {
         <div className="text-xs text-fg-3">{CONDITION_SHORT[L.condition]}</div>
         {r.locked && (
           <div className="inline-flex items-center gap-1 rounded-md bg-green-50 px-1.5 py-0.5 text-xs font-semibold text-bb-green dark:bg-green-500/10">
-            <Lock size={11} /> {r.reason === 'auction' ? 'You won this auction' : 'Accepted offer'} — price locked
+            <Lock size={11} /> {r.reason === 'auction' ? 'You won this auction' : 'Accepted offer'} — price locked{r.payBy ? `, pay within ${timeLeft(r.payBy - simNow())}` : ''}
           </div>
         )}
         {!r.available && (

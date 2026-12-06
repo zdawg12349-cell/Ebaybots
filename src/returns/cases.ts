@@ -2,7 +2,7 @@ import { CONDITION_RANK, getItem } from '../catalog';
 import { getBot } from '../bots/botGen';
 import { Rng, hashInts, hashStr, WORLD_SEED } from '../lib/rng';
 import { MIN, round2 } from '../pricing/market';
-import { useGame, simNow, addLedger, notify, money, gameSalt } from '../store/game';
+import { useGame, simNow, addLedger, notify, money, gameSalt, refundPurchaseMoney } from '../store/game';
 import type { Case, CaseReason, Purchase, Sale } from '../store/types';
 import { CASE_REASON_LABEL } from '../store/types';
 import { caseSellerResponse, caseBuyerClaimText } from '../bots/templates';
@@ -64,8 +64,28 @@ function pushMsg(c: Case, from: string, text: string, t: number) {
 
 /* ───────────────────────── buyer side (player opened) ───────────────────────── */
 
+/** Returns and claims can be opened for 30 days after delivery, like the real thing. */
+export const RETURN_WINDOW = 30 * 24 * 60 * MIN;
+
+/** Why a return can't be opened for this purchase, or null if it can. */
+export function returnBlocker(p: Purchase, now = simNow()): string | null {
+  if (p.status !== 'delivered') return 'not_delivered';
+  if (p.caseId) return 'open_case';
+  if (p.decision === 'returned' || p.decision === 'refunded') return 'done';
+  if (now > p.timeline.delivered + RETURN_WINDOW) return 'window';
+  // you can't return something you no longer have: sold it, or it's listed or in a sale
+  if (p.invId) {
+    const st = useGame.getState();
+    const inv = st.inventory.find((i) => i.id === p.invId);
+    if (inv?.soldAt) return 'sold';
+    if (inv?.listingId && st.listings.some((l) => l.id === inv.listingId && l.status === 'active')) return 'listed';
+    if (st.sales.some((x) => x.invId === p.invId && x.status !== 'cancelled' && x.status !== 'returned')) return 'sold';
+  }
+  return null;
+}
+
 export function canOpenCase(p: Purchase): boolean {
-  return p.status === 'delivered' && !p.caseId && p.decision !== 'returned' && p.decision !== 'refunded';
+  return returnBlocker(p) === null;
 }
 
 export function openCase(purchaseId: string, reason: CaseReason, details: string, screenshotId?: string): string | null {
@@ -124,7 +144,7 @@ export function acceptPartialRefund(caseId: string): void {
     const pp = s.purchases.find((y) => y.id === c.purchaseId)!;
     pp.decision = 'kept';
   });
-  addLedger('refund_in', c.refundAmount, `Partial refund · ${p.title}`, caseId);
+  refundPurchaseMoney(p.id, c.refundAmount, `Partial refund · ${p.title}`, caseId);
   keepPurchase(p.id, true);
 }
 
@@ -264,7 +284,7 @@ function processBuyerCase(c: Case, now: number): void {
 
 function refundPurchase(caseId: string, p: Purchase, flagged: boolean): void {
   const c = useGame.getState().cases.find((x) => x.id === caseId)!;
-  addLedger('refund_in', c.refundAmount, `Refund · ${p.title}${flagged ? ' (BotBay Guarantee)' : ''}`, caseId);
+  refundPurchaseMoney(p.id, c.refundAmount, `Refund · ${p.title}${flagged ? ' (BotBay Guarantee)' : ''}`, caseId);
   useGame.setState((s) => {
     const pp = s.purchases.find((y) => y.id === p.id)!;
     pp.decision = 'returned';
@@ -391,6 +411,7 @@ function processSellerCase(c: Case, now: number): void {
           sl.status = 'completed';
         });
         addLedger('refund_out', -cur.refundAmount, `Partial refund to ${b.handle} · ${sale.title}`, c.id);
+        creditFeeForRefund(sale, cur.refundAmount, c.id);
         notify('case', `${b.handle} accepted your partial refund`, sale.title, `/case/${c.id}`);
       } else {
         useGame.setState((s) => {
@@ -453,19 +474,24 @@ function processSellerCase(c: Case, now: number): void {
       });
       if (buyerWins && noReturn) {
         addLedger('refund_out', -round2(sale.price + sale.shipping), `Guarantee refund · ${sale.title}`, c.id);
+        creditFeeForRefund(sale, round2(sale.price + sale.shipping), c.id);
         useGame.setState((s) => {
           s.sales.find((y) => y.id === sale.id)!.status = 'returned';
-          s.feedback.unshift({
-            id: `fbneg${sale.id}`,
-            t: now,
-            from: b.id,
-            to: ME,
-            role: 'seller',
-            rating: 'negative',
-            comment: 'Item was nothing like the listing. Avoid.',
-            title: sale.title,
-            price: sale.price,
-          });
+          // a buyer's earlier positive feedback is replaced, never doubled
+          s.feedback = s.feedback.filter((f) => f.id !== `fb${sale.id}`);
+          if (!s.feedback.some((f) => f.id === `fbneg${sale.id}`))
+            s.feedback.unshift({
+              id: `fbneg${sale.id}`,
+              saleId: sale.id,
+              t: now,
+              from: b.id,
+              to: ME,
+              role: 'seller',
+              rating: 'negative',
+              comment: 'Item was nothing like the listing. Avoid.',
+              title: sale.title,
+              price: sale.price,
+            });
         });
       }
       notify('case', buyerWins ? 'BotBay Guarantee: decided in the buyer’s favor' : '✅ BotBay Guarantee: decided in your favor', sale.title, `/case/${c.id}`);
@@ -485,6 +511,7 @@ function processSellerCase(c: Case, now: number): void {
   }
   if (c.status === 'return_shipped' && c.returnLabel?.deliverAt && now >= c.returnLabel.deliverAt) {
     addLedger('refund_out', -c.refundAmount, `Refund for return · ${sale.title}`, c.id);
+    creditFeeForRefund(sale, c.refundAmount, c.id);
     useGame.setState((s) => {
       const x = s.cases.find((y) => y.id === c.id)!;
       x.status = 'closed_refunded';
@@ -502,6 +529,13 @@ function processSellerCase(c: Case, now: number): void {
     });
     notify('case', 'Return received — item back in inventory', sale.title, '/my/inventory');
   }
+}
+
+/** A refunded sale gets its final value fee back in proportion to the refund (full refund → full fee). */
+function creditFeeForRefund(sale: Sale, refunded: number, ref: string): void {
+  const frac = Math.min(1, refunded / Math.max(0.01, sale.price + sale.shipping));
+  const credit = round2(sale.fvf * frac);
+  if (credit > 0) addLedger('fee_fvf', credit, `Final value fee credit for refunded order · ${sale.title}`, ref);
 }
 
 /* ───────────────────────── tick ───────────────────────── */

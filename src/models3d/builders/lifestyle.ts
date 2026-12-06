@@ -8,8 +8,6 @@ import type { BuildCtx } from '../types';
    coins/notes, game cases, books, vinyl, frames, clocks, vases, cookware and small
    appliances. (Garments live in cloth.ts; lamps and pet beds in home.ts.) */
 
-const DARK = '#1c1d21';
-
 export function sneaker(c: BuildCtx) {
   const { k, rc, W, H, D } = c;
   // W = width of one shoe ×2 pair? dims are for one shoe box-ish; model a single shoe pointing +z
@@ -64,63 +62,6 @@ export function sneaker(c: BuildCtx) {
   }
   // heel tab logo
   k.plane(Wd * 0.4, Wd * 0.12, k.decal(rc.label, { fg: luminance(rc.secondary) > 0.5 ? '#111' : '#fff' }), [0, H * 0.45, -L * 0.49], [0, Math.PI, 0]);
-}
-
-export function bag(c: BuildCtx) {
-  const { k, rc, W, H, D } = c;
-  if (rc.shape === 'backpack') {
-    const mat = k.fabric(rc.primary, 'canvas');
-    k.box(W, H * 0.92, D * 0.6, mat, [0, H * 0.46, -D * 0.1], Math.min(W, D) * 0.25);
-    k.box(W * 0.8, H * 0.4, D * 0.35, k.fabric(rc.secondary, 'canvas'), [0, H * 0.28, D * 0.25], 0.04);
-    k.box(W * 0.6, 0.004, 0.004, k.metal('#b9bcc2', 0.3), [0, H * 0.48, D * 0.43], 0.001);
-    k.part(k.box(0.012, 0.03, 0.004, k.metal('#b9bcc2', 0.3), [W * 0.3, H * 0.46, D * 0.43], 0.002));
-    k.torus(W * 0.12, 0.006, k.fabric(rc.secondary, 'canvas'), [0, H * 0.95, -D * 0.1], [0, 0, 0], Math.PI);
-    for (const s of [-1, 1])
-      k.tube(
-        [
-          [s * W * 0.25, H * 0.85, -D * 0.42],
-          [s * W * 0.32, H * 0.5, -D * 0.5],
-          [s * W * 0.3, H * 0.12, -D * 0.42],
-        ],
-        0.012,
-        k.fabric(DARK, 'canvas'),
-      );
-    k.plane(W * 0.3, W * 0.1, k.printed(rc.label, { bg: '#1c1c1c', fg: '#ffffff', w: 256, h: 96 }), [0, H * 0.32, D * 0.426]);
-    return;
-  }
-  const mat = k.leather(rc.primary, 0.48);
-  const out = k.smooth(
-    [
-      [-W * 0.5, 0],
-      [W * 0.5, 0],
-      [W * 0.46, H * 0.62],
-      [W * 0.38, H * 0.7],
-      [-W * 0.38, H * 0.7],
-      [-W * 0.46, H * 0.62],
-    ],
-    48,
-  );
-  k.extrude(out, D * 0.8, mat, [0, 0.004, 0], [0, 0, 0], 0.01);
-  k.box(W * 0.9, H * 0.22, 0.006, k.leather(rc.secondary, 0.45), [0, H * 0.55, D * 0.42], 0.004, [-0.1, 0, 0]);
-  k.box(W * 0.12, H * 0.06, 0.008, k.metal('#d1b26a', 0.22), [0, H * 0.48, D * 0.45], 0.002);
-  const hpts: Vec3[] = [];
-  for (let i = 0; i <= 12; i++) {
-    const a = Math.PI * (i / 12);
-    hpts.push([-Math.cos(a) * W * 0.28, H * 0.7 + Math.sin(a) * H * 0.38, 0]);
-  }
-  k.tube(hpts, 0.007, k.leather(mixHex(rc.primary, '#000000', 0.2), 0.5));
-  for (const s of [-1, 1]) k.torus(0.008, 0.002, k.metal('#d1b26a', 0.22), [s * W * 0.28, H * 0.71, 0], [0, Math.PI / 2, 0]);
-  // stitching lines
-  k.tube(
-    [
-      [-W * 0.47, H * 0.04, D * 0.41],
-      [0, H * 0.04, D * 0.415],
-      [W * 0.47, H * 0.04, D * 0.41],
-    ],
-    0.0007,
-    k.fabric('#efe6d2', 'canvas'),
-  );
-  k.plane(W * 0.22, W * 0.05, k.decal(rc.label, { fg: '#d1b26a' }), [0, H * 0.3, D * 0.41]);
 }
 
 export function sunglasses(c: BuildCtx) {

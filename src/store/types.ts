@@ -45,6 +45,8 @@ export interface CartLine {
   /** price locked by an accepted offer or a won auction */
   lockedPrice?: number;
   reason?: 'offer' | 'auction';
+  /** an accepted offer or a won auction must be paid by this time */
+  payBy?: number;
   saved?: boolean;
 }
 
@@ -161,6 +163,12 @@ export interface Purchase {
   /** did the authentication center verify it */
   passedAuth?: boolean;
   feedbackFromSeller?: boolean;
+  /** BotBucks this purchase earned (taken back if it's refunded) */
+  bbEarned?: number;
+  /** BotBucks spent on this purchase (given back as BotBucks, not cash, if it's refunded) */
+  bbUsed?: number;
+  /** when the seller will leave buyer feedback for the player (not every seller does) */
+  sellerFeedbackAt?: number;
   /** photo ids of screenshots taken during the 3D inspection (newest last), for return evidence */
   shots?: string[];
 }
@@ -234,6 +242,8 @@ export interface Sale {
   costBasis: number;
   caseId?: string;
   feedbackFromBuyer?: string;
+  /** when the happy buyer will get round to leaving feedback (some never do) */
+  feedbackDueAt?: number;
   feedbackLeft?: boolean;
   notified: string[];
   from: Place;
@@ -343,6 +353,9 @@ export interface FeedbackEntry {
   comment: string;
   title: string;
   price: number;
+  /** the transaction it's about: one of the player's sales, or one of their purchases */
+  saleId?: string;
+  purchaseId?: string;
 }
 
 export interface Question {

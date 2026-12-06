@@ -6,8 +6,10 @@ import { MIN, DAY, round2 } from '../pricing/market';
 import { valueListing, willingnessToPay, type Valuation } from '../pricing/engine';
 import { useGame, simNow, addLedger, notify, money, gameSalt } from '../store/game';
 import type { Sale, BotOffer, Place } from '../store/types';
-import type { UserListing, AuctionBid } from '../sim/types';
-import { replay, ME, minNextBid } from '../sim/auction';
+import type { UserListing } from '../sim/types';
+import { replay, ME, looksFor } from '../sim/auction';
+import { promoReach, expirePromotions } from '../sell/promote';
+import { stepAuction, newSimState, type SimEnv, type SimState } from '../sim/auctionSim';
 import { world, mySellerView } from '../sim/market';
 import { sellerFees } from '../economy/economy';
 import { recordSales } from '../store/live';
@@ -93,7 +95,7 @@ export function createSale(listingId: string, buyerId: string, price: number, vi
   const L = st.listings.find((l) => l.id === listingId);
   if (!L || L.status !== 'active') return null;
   const buyer = getBot(buyerId)!;
-  const fees = sellerFees(price, L.shipping, L.promoted ? L.promoRate : 0);
+  const fees = sellerFees(price, L.shipping, 0);
   const inv = L.invId ? st.inventory.find((i) => i.id === L.invId) : null;
   const to: Place = {
     lat: buyer.city.lat,
@@ -144,7 +146,6 @@ export function createSale(listingId: string, buyerId: string, price: number, vi
   });
   addLedger('sale', round2(price + L.shipping), `Sold: ${L.title} → ${buyer.handle}`, saleId);
   addLedger('fee_fvf', -fees.fvf, `Final value fee (13%) · ${L.title}`, saleId);
-  if (fees.promo > 0) addLedger('fee_promo', -fees.promo, `Promoted listing fee (${L.promoRate}%) · ${L.title}`, saleId);
   recordSales([{ itemId: L.itemId, ev: { t, price: sale.price, cond: L.condition, src: 'me' } }]);
   notify('sold', `💰 You sold it! ${money(price)}`, `${L.title} sold to ${buyer.handle}. Ship it within ${L.handlingMin + 6} minutes.`, `/sale/${saleId}`);
   if (useGame.getState().settings.autoShip) shipSale(saleId);
@@ -155,8 +156,9 @@ export function createSale(listingId: string, buyerId: string, price: number, vi
 /* ───────────────────────── my listings ───────────────────────── */
 
 export function processMyListings(now: number): void {
+  if (!useGame.getState().listings.length) return;
+  expirePromotions(now);
   const st = useGame.getState();
-  if (!st.listings.length) return;
   const vacation = st.settings.vacation;
   for (const L0 of st.listings) {
     if (L0.status !== 'active') continue;
@@ -215,29 +217,94 @@ function endMyListing(id: string, t: number): void {
   notify('sold', 'Listing ended unsold', L.title, '/sh/unsold', { toast: t > simNow() - MIN });
 }
 
+/** How attractive the price is next to what buyers think it's worth (about 1 at a fair price). */
+function appealOf(L: UserListing, v: Valuation, t: number): number {
+  const priceNow = L.format === 'bin' ? L.price : replay(L, L.bids, t).price;
+  const ratio = (priceNow + L.shipping) / Math.max(1, v.value + L.shipping * 0.9);
+  return clamp(Math.exp(-(ratio - 0.85) * 3.2), 0.05, 4);
+}
+
+/** Who views the listing over `dtMin` minutes, and which of them add it to their watchlist. */
+function lookers(L: UserListing, appeal: number, boost: number, dtMin: number, r: Rng, maxWatch = Infinity): { views: number; watchers: string[] } {
+  const item = getItem(L.itemId);
+  const viewRate = (0.5 + item.demand * 7) * boost * clamp(0.6 + appeal * 0.4, 0.4, 1.8);
+  const views = r.poisson(viewRate * dtMin);
+  const watchers: string[] = [];
+  if (views) {
+    const pool = buyersFor(item.topId);
+    const nWatch = Math.min(maxWatch, r.poisson(views * 0.05 * clamp(appeal, 0.3, 2)));
+    for (let i = 0; i < nWatch * 2 && watchers.length < nWatch; i++) {
+      const b = pool[Math.floor(r.next() * pool.length)];
+      if (!L.watcherIds.includes(b.id) && !watchers.includes(b.id)) watchers.push(b.id);
+    }
+  }
+  return { views, watchers };
+}
+
+/* ───────────────────────── while the player is away ───────────────────────── */
+
+/**
+ * The player was away (app closed, computer asleep) from `from` until `now`. Nothing of
+ * theirs can sell meanwhile, so their listings' clocks stop: end times, open offers and
+ * planned bids all move back by the time away. Bots still find the listings, look and add
+ * them to their watchlists; once the player is back, those watchers return over the next
+ * minutes (sooner for wanted, well-priced items) and decide by the usual rules: buy, offer,
+ * bid, or just keep watching. Nothing is guaranteed.
+ */
+export function playerWasAway(from: number, now: number): { views: number; watchers: number } {
+  const gap = now - from;
+  const out = { views: 0, watchers: 0 };
+  if (gap <= 0) return out;
+  const st = useGame.getState();
+  if (st.settings.vacation) return out;
+  for (const L of st.listings) {
+    if (L.status !== 'active') continue;
+    const a = Math.max(L.lastBotCheck, L.start, now - MAX_CATCHUP);
+    const dtMin = Math.max(0, now - a) / MIN;
+    const item = getItem(L.itemId);
+    const v = valuationFor(L, a);
+    const appeal = appealOf(L, v, a);
+    const r = rngFor(L, now, 0x0ff);
+    const seen = lookers(L, appeal, promoReach(L, a), dtMin, r, 25);
+    // those keen enough come back to decide once the player is online again
+    const median = clamp(30 / (0.4 + item.demand * 2.5), 3, 60) * (appeal < 0.6 ? 1.6 : 1) * MIN;
+    const pending = seen.watchers.slice(0, 12).map((id) => ({ id, at: now + clamp(r.logNormal(median, 0.6), MIN, 4 * 60 * MIN) }));
+    out.views += seen.views;
+    out.watchers += seen.watchers.length;
+    useGame.setState((s) => {
+      const x = s.listings.find((l) => l.id === L.id)!;
+      x.views += seen.views;
+      x.watcherIds.push(...seen.watchers);
+      x.watchers = x.watcherIds.length;
+      x.pendingBuyers = [...(x.pendingBuyers ?? []).map((p) => ({ ...p, at: p.at + gap })), ...pending];
+      x.end += gap;
+      x.lastBotCheck = now;
+      if (x.watcherOffer && !x.watcherOffer.decided) {
+        x.watcherOffer.sentAt += gap;
+        x.watcherOffer.expiresAt += gap;
+      }
+      if (x.promo && x.promo.until > a) x.promo.until += gap;
+      for (const o of s.botOffers) {
+        if (o.listingId !== L.id) continue;
+        if (o.status === 'pending') o.expiresAt += gap;
+        if (o.status === 'countered' && o.respondAt && o.respondAt > a) o.respondAt += gap;
+      }
+    });
+  }
+  return out;
+}
+
 function advanceListing(L: UserListing, from: number, to: number): void {
   const item = getItem(L.itemId);
   const v = valuationFor(L, from);
   const dtMin = (to - from) / MIN;
   const r = rngFor(L, from, 1);
-  const promo = L.promoted ? 1 + L.promoRate * 0.12 : 1;
-  const priceNow = L.format === 'bin' ? L.price : replay(L, L.bids, from).price;
-  const ratio = (priceNow + L.shipping) / Math.max(1, v.value + L.shipping * 0.9);
-  const appeal = clamp(Math.exp(-(ratio - 0.85) * 3.2), 0.05, 4);
+  const promo = promoReach(L, from);
+  const appeal = appealOf(L, v, from);
   const fresh = from - L.start < 10 * MIN ? 1.4 : 1;
 
   // views & watchers
-  const viewRate = (0.5 + item.demand * 7) * promo * fresh * clamp(0.6 + appeal * 0.4, 0.4, 1.8);
-  const newViews = r.poisson(viewRate * dtMin);
-  const watchAdds: string[] = [];
-  if (newViews) {
-    const pool = buyersFor(item.topId);
-    const nWatch = r.poisson(newViews * 0.05 * clamp(appeal, 0.3, 2));
-    for (let i = 0; i < nWatch; i++) {
-      const b = pool[Math.floor(r.next() * pool.length)];
-      if (!L.watcherIds.includes(b.id) && !watchAdds.includes(b.id)) watchAdds.push(b.id);
-    }
-  }
+  const { views: newViews, watchers: watchAdds } = lookers(L, appeal, promo * fresh, dtMin, r);
   if (newViews || watchAdds.length) {
     useGame.setState((s) => {
       const x = s.listings.find((l) => l.id === L.id)!;
@@ -281,7 +348,7 @@ function advanceListing(L: UserListing, from: number, to: number): void {
   }
 
   if (L.format === 'bin') advanceBin(L, v, from, to, appeal, promo, r);
-  else advanceAuction(L, v, from, to, promo, r);
+  else advanceAuction(L, v, from, to, promo);
 }
 
 function advanceBin(L: UserListing, v: Valuation, from: number, to: number, appeal: number, promo: number, r: Rng): void {
@@ -311,6 +378,28 @@ function advanceBin(L: UserListing, v: Valuation, from: number, to: number, appe
     notify('offer', 'No watchers accepted your offer', `${L.title} — try a slightly better discount.`, '/sh/active', { toast: true });
   }
 
+  // people who watched it while the player was away come back to decide, by the same rules
+  // as anyone: buy if it's worth it to them, maybe make an offer, or keep watching
+  const due = (L.pendingBuyers ?? []).filter((p) => p.at <= to);
+  if (due.length) {
+    useGame.setState((s) => {
+      const x = s.listings.find((l) => l.id === L.id)!;
+      x.pendingBuyers = (x.pendingBuyers ?? []).filter((p) => p.at > to);
+    });
+    for (const p of due.sort((a, b) => a.at - b.at)) {
+      const b = getBot(p.id);
+      if (!b) continue;
+      const rr = new Rng(hashInts(WORLD_SEED, b.idx, hashStr(L.id), gameSalt(), 0xbac));
+      // they liked it enough to watch it, so they lean a little keener than a passer-by
+      const wtp = willingnessToPay(b, v, rr, true) * rr.float(1, 1.06);
+      if (wtp >= L.price + L.shipping * 0.5 && rr.chance(0.8)) {
+        createSale(L.id, b.id, L.price, 'bin', Math.max(from, p.at));
+        return;
+      }
+      if (L.acceptsOffers && wtp >= L.price * 0.6 && rr.chance(0.55) && botOffer(L, b, wtp, Math.max(from, p.at), rr)) return;
+    }
+  }
+
   // straight Buy It Now purchase
   const buyRate = (0.03 + item.demand * 0.25) * promo * appeal * appeal;
   const tBuy = from + expDelay(r, buyRate);
@@ -328,94 +417,109 @@ function advanceBin(L: UserListing, v: Valuation, from: number, to: number, appe
     }
   }
   if (tOffer <= to) {
-    const st = useGame.getState();
-    const active = st.botOffers.filter((o) => o.listingId === L.id && (o.status === 'pending' || o.status === 'countered'));
-    if (active.length >= 3) return;
     const b = pool[Math.floor(r.next() * pool.length)];
-    if (active.some((o) => o.botId === b.id)) return;
-    const wtp = willingnessToPay(b, v, r, b.interests.includes(item.topId));
-    const pct =
-      b.personality === 'lowballer'
-        ? r.float(0.45, 0.65)
-        : b.personality === 'flipper'
-          ? r.float(0.6, 0.78)
-          : b.personality === 'bargain'
-            ? r.float(0.68, 0.85)
-            : b.personality === 'collector'
-              ? r.float(0.8, 0.95)
-              : r.float(0.72, 0.92);
-    let amount = round2(Math.min(L.price * pct, wtp));
-    amount = Math.max(1, Math.floor(amount));
-    if (amount >= L.price) amount = Math.floor(L.price * 0.95);
-    if (amount < L.price * 0.3) return;
-    if (L.autoDecline && amount < L.autoDecline) {
-      notify('offer', `Offer auto-declined: ${money(amount)}`, `${b.handle} on ${L.title} (below your ${money(L.autoDecline)} minimum).`, '/sh/offers', { toast: false });
-      return;
-    }
-    if (L.autoAccept && amount >= L.autoAccept) {
-      notify('offer', `Offer auto-accepted: ${money(amount)}`, `${b.handle} on ${L.title}.`, '/sh/orders', { toast: false });
-      createSale(L.id, b.id, amount, 'offer', tOffer);
-      return;
-    }
-    const offer: BotOffer = {
-      id: `bo${Math.floor(tOffer).toString(36)}${b.idx}`,
-      listingId: L.id,
-      botId: b.id,
-      amount,
-      status: 'pending',
-      createdAt: tOffer,
-      expiresAt: tOffer + 30 * MIN,
-      round: 1,
-      message: botOfferMessage(b, hashStr(L.id) + b.idx),
-      wtp: Math.max(amount, round2(wtp)),
-    };
-    useGame.setState((s) => {
-      s.botOffers.unshift(offer);
-      if (s.botOffers.length > 300) s.botOffers.length = 300;
-    });
-    notify('offer', `New offer: ${money(amount)}`, `${b.handle} made an offer on ${L.title} (${Math.round((amount / L.price) * 100)}% of your price).`, '/sh/offers');
+    botOffer(L, b, willingnessToPay(b, v, r, b.interests.includes(item.topId)), tOffer, r);
   }
 }
 
-function insertBid(L: UserListing, bid: AuctionBid): void {
+/** A bot makes an offer on the player's fixed-price listing. True if it ended in a sale. */
+function botOffer(L: UserListing, b: Bot, wtp: number, t: number, r: Rng): boolean {
+  const st = useGame.getState();
+  const active = st.botOffers.filter((o) => o.listingId === L.id && (o.status === 'pending' || o.status === 'countered'));
+  if (active.length >= 3 || active.some((o) => o.botId === b.id)) return false;
+  const pct =
+    b.personality === 'lowballer'
+      ? r.float(0.45, 0.65)
+      : b.personality === 'flipper'
+        ? r.float(0.6, 0.78)
+        : b.personality === 'bargain'
+          ? r.float(0.68, 0.85)
+          : b.personality === 'collector'
+            ? r.float(0.8, 0.95)
+            : r.float(0.72, 0.92);
+  let amount = round2(Math.min(L.price * pct, wtp));
+  amount = Math.max(1, Math.floor(amount));
+  if (amount >= L.price) amount = Math.floor(L.price * 0.95);
+  if (amount < L.price * 0.3) return false;
+  if (L.autoDecline && amount < L.autoDecline) {
+    notify('offer', `Offer auto-declined: ${money(amount)}`, `${b.handle} on ${L.title} (below your ${money(L.autoDecline)} minimum).`, '/sh/offers', { toast: false });
+    return false;
+  }
+  if (L.autoAccept && amount >= L.autoAccept) {
+    notify('offer', `Offer auto-accepted: ${money(amount)}`, `${b.handle} on ${L.title}.`, '/sh/orders', { toast: false });
+    createSale(L.id, b.id, amount, 'offer', t);
+    return true;
+  }
+  const offer: BotOffer = {
+    id: `bo${Math.floor(t).toString(36)}${b.idx}`,
+    listingId: L.id,
+    botId: b.id,
+    amount,
+    status: 'pending',
+    createdAt: t,
+    expiresAt: t + 30 * MIN,
+    round: 1,
+    message: botOfferMessage(b, hashStr(L.id) + b.idx),
+    wtp: Math.max(amount, round2(wtp)),
+  };
+  useGame.setState((s) => {
+    s.botOffers.unshift(offer);
+    if (s.botOffers.length > 300) s.botOffers.length = 300;
+  });
+  notify('offer', `New offer: ${money(amount)}`, `${b.handle} made an offer on ${L.title} (${Math.round((amount / L.price) * 100)}% of your price).`, '/sh/offers');
+  return false;
+}
+
+/** The player's auction as the bidding engine sees it. */
+export function userAuctionEnv(L: UserListing, v: Valuation, promo: number): SimEnv {
+  const item = getItem(L.itemId);
+  const trust = clamp(1 - v.risk * 0.8, 0.3, 1);
+  const topId = item.topId;
+  // time away pushes the end back, so the auction's own start is its end less its length
+  const length = Math.max(MIN, L.durationMin * MIN);
+  return {
+    start: L.end - length,
+    end: L.end,
+    price: L.price,
+    reserve: L.reserve,
+    seed: hashInts(WORLD_SEED, hashStr(L.id), gameSalt(), 0xa11),
+    sellerId: ME,
+    value: Math.max(0.5, v.value - L.shipping * 0.5),
+    looks: looksFor(item.demand, length, promo) * trust,
+    demand: item.demand,
+    pool: buyersFor(topId),
+    lookup: getBot,
+    valuation: (b, r) => willingnessToPay(b, v, r, b.interests.includes(topId)) - L.shipping * 0.5,
+  };
+}
+
+function advanceAuction(L: UserListing, v: Valuation, from: number, to: number, promo: number): void {
+  const st: SimState = L.sim ? structuredClone(L.sim) : newSimState(from);
+  // time the auction wasn't being played (old saves, vacation) is skipped, not crammed in
+  if (st.seg < from) {
+    const gap = from - st.seg;
+    for (const e of st.q) e.t += gap;
+    st.seg = from;
+  }
+  // people who were watching while the player was away come to bid
+  const due = (L.pendingBuyers ?? []).filter((p) => p.at <= to);
+  const fresh = stepAuction(
+    userAuctionEnv(L, v, promo),
+    st,
+    L.bids,
+    to,
+    due.map((p) => ({ id: p.id, t: p.at })),
+  );
   useGame.setState((s) => {
     const x = s.listings.find((l) => l.id === L.id)!;
-    x.bids.push(bid);
-    x.bids.sort((a, b) => a.t - b.t);
+    x.sim = st;
+    if (fresh.length) x.bids.push(...fresh);
+    if (due.length) x.pendingBuyers = (x.pendingBuyers ?? []).filter((p) => p.at > to);
   });
-}
-
-function advanceAuction(L: UserListing, v: Valuation, from: number, to: number, promo: number, r: Rng): void {
-  const item = getItem(L.itemId);
-  const startRatio = L.price / Math.max(1, v.value);
-  const dur = Math.max(MIN, L.end - L.start);
-  // more bidders show up for short auctions, cheap starts, demand and promotion
-  const expectedBidders = (1.2 + item.demand * 9) * clamp(1.5 - startRatio, 0.15, 1.6) * promo;
-  const perMin = expectedBidders / (dur / MIN);
-  let t = from;
-  const pool = buyersFor(item.topId);
-  for (let guard = 0; guard < 12; guard++) {
-    t += expDelay(r, perMin);
-    if (t > to) break;
-    const b = pool[Math.floor(r.next() * pool.length)];
-    const cur = useGame.getState().listings.find((l) => l.id === L.id)!;
-    if (cur.bids.some((x) => x.bidder === b.id && x.t <= t + 60_000)) continue;
-    const st = replay(cur, cur.bids, t);
-    const wtp = willingnessToPay(b, v, r, b.interests.includes(item.topId));
-    if (wtp < minNextBid(st, cur)) continue;
-    const sniper = (b.personality === 'collector' || b.personality === 'flipper') && r.chance(0.5);
-    if (sniper && L.end - t > 40_000) {
-      insertBid(cur, { t: L.end - r.float(2, 25) * 1000, bidder: b.id, max: wtp });
-    } else {
-      const stepFirst = r.chance(0.4) && wtp > minNextBid(st, cur) * 1.2;
-      if (stepFirst) {
-        insertBid(cur, { t, bidder: b.id, max: round2(minNextBid(st, cur)) });
-        insertBid(cur, { t: Math.min(L.end - 1000, t + r.float(0.2, 0.6) * (L.end - t)), bidder: b.id, max: wtp });
-      } else insertBid(cur, { t, bidder: b.id, max: wtp });
-      const after = replay(useGame.getState().listings.find((l) => l.id === L.id)!, useGame.getState().listings.find((l) => l.id === L.id)!.bids, t + 1);
-      if (to > simNow() - MIN) notify('offer', `New bid: ${money(after.price)}`, `${after.bidCount} bid${after.bidCount === 1 ? '' : 's'} on ${L.title}`, `/itm/${L.id}`, { toast: false });
-    }
-  }
+  if (!fresh.length) return;
+  const cur = useGame.getState().listings.find((l) => l.id === L.id)!;
+  const after = replay(cur, cur.bids, to);
+  if (to > simNow() - MIN) notify('offer', `New bid: ${money(after.price)}`, `${after.bidCount} bid${after.bidCount === 1 ? '' : 's'} on ${L.title}`, `/itm/${L.id}`, { toast: false });
 }
 
 /* ───────────────────────── bot offers: counteroffers & expiry ───────────────────────── */
@@ -488,6 +592,11 @@ export function saleProblem(sale: Sale): { kind: 'scam' | 'broken' | 'condition'
   if (L.truth.scam && L.truth.scam !== 'downgrade' && !(L.truth.scam === 'knockoff' && /replica|knock ?off|fake|inspired/i.test(text))) return { kind: 'scam', gap };
   if (L.truth.broken && sale.claimedCondition !== 'PARTS' && !/(not working|for parts|broken|doesn'?t work|as[- ]is)/i.test(text)) return { kind: 'broken', gap };
   if (gap >= 1) return { kind: 'condition', gap };
+  // claims in the text the item can't back up count as "not as described" too
+  const truth = L.truth.condition;
+  if (/\b(sealed|unopened|factory[- ]sealed)\b/i.test(text) && truth !== 'NEW_IN_BOX') return { kind: 'condition', gap: Math.max(1, gap) };
+  if (/\b(brand[- ]new|never used|unused)\b/i.test(text) && CONDITION_RANK[truth] < CONDITION_RANK.NEW_OTHER) return { kind: 'condition', gap: Math.max(1, gap) };
+  if (/\bmint\b/i.test(text) && CONDITION_RANK[truth] < CONDITION_RANK.LIKE_NEW) return { kind: 'condition', gap: Math.max(1, gap) };
   if (L.truth.missing.length && !L.truth.missing.some((m) => text.toLowerCase().includes(m.toLowerCase().split(' ').pop()!)) && !PART_WORDS.test(text)) return { kind: 'missing', gap };
   return { kind: null, gap };
 }
@@ -528,8 +637,54 @@ export function processSales(now: number, offlineGap = 0): void {
         s.sales.find((y) => y.id === sale.id)!.notified.push('inspected');
       });
       inspectDelivery(sale, r, now);
+      continue;
     }
+    if (sale.status === 'completed' && sale.feedbackDueAt && !sale.feedbackFromBuyer && now >= sale.feedbackDueAt) leaveBuyerFeedbackFor(sale.id, now);
   }
+}
+
+/**
+ * The buyer of one of the player's sales leaves feedback: exactly once per sale, and only by
+ * the bot that actually bought it.
+ */
+function leaveBuyerFeedbackFor(saleId: string, now: number): void {
+  const sale = useGame.getState().sales.find((y) => y.id === saleId);
+  if (!sale) return;
+  const buyer = getBot(sale.buyerId);
+  if (!buyer) return;
+  const r = new Rng(hashInts(WORLD_SEED, hashStr(sale.id), gameSalt(), 0xfb1));
+  const prob = saleProblem(sale);
+  const rating: 'positive' | 'neutral' = sale.late || prob.kind ? (r.chance(0.5) ? 'neutral' : 'positive') : 'positive';
+  const stars = {
+    described: prob.kind ? 3 : r.chance(0.85) ? 5 : 4,
+    communication: r.chance(0.8) ? 5 : 4,
+    shippingTime: sale.late ? 2 : r.chance(0.8) ? 5 : 4,
+    shippingCost: sale.shipping === 0 ? 5 : r.chance(0.6) ? 5 : 4,
+  };
+  const id = `fb${sale.id}`;
+  let added = false;
+  useGame.setState((s) => {
+    const x = s.sales.find((y) => y.id === saleId);
+    // never twice for one sale, and never from anyone but its buyer
+    if (!x || x.feedbackFromBuyer || x.buyerId !== buyer.id || s.feedback.some((f) => f.id === id)) return;
+    x.feedbackFromBuyer = rating;
+    x.feedbackDueAt = undefined;
+    s.feedback.unshift({
+      id,
+      t: now,
+      from: buyer.id,
+      to: ME,
+      role: 'seller',
+      rating,
+      stars,
+      comment: feedbackComment(rating, 'seller', hashStr(sale.id), buyer.tone),
+      title: sale.title,
+      price: sale.price,
+      saleId: sale.id,
+    });
+    added = true;
+  });
+  if (added) notify('feedback', rating === 'positive' ? `⭐ Positive feedback from ${buyer.handle}` : `Neutral feedback from ${buyer.handle}`, sale.title, '/my/feedback');
 }
 
 function inspectDelivery(sale: Sale, r: Rng, now: number): void {
@@ -559,32 +714,14 @@ function inspectDelivery(sale: Sale, r: Rng, now: number): void {
     openSellerCase(sale.id, reason, now);
     return;
   }
-  // happy buyer: feedback
-  const rating: 'positive' | 'neutral' = sale.late || prob.kind ? (r.chance(0.5) ? 'neutral' : 'positive') : 'positive';
-  const stars = {
-    described: prob.kind ? 3 : r.chance(0.85) ? 5 : 4,
-    communication: r.chance(0.8) ? 5 : 4,
-    shippingTime: sale.late ? 2 : r.chance(0.8) ? 5 : 4,
-    shippingCost: sale.shipping === 0 ? 5 : r.chance(0.6) ? 5 : 4,
-  };
+  // happy buyer: the sale is complete. Most buyers leave feedback a little later; some never do.
+  const leaves = r.chance(buyer.personality === 'impatient' ? 0.6 : buyer.personality === 'collector' || buyer.personality === 'premium' ? 0.9 : 0.8);
+  const delay = r.float(2, 25) * MIN;
   useGame.setState((s) => {
     const x = s.sales.find((y) => y.id === sale.id)!;
     x.status = 'completed';
-    x.feedbackFromBuyer = rating;
-    s.feedback.unshift({
-      id: `fb${sale.id}`,
-      t: now,
-      from: buyer.id,
-      to: ME,
-      role: 'seller',
-      rating,
-      stars,
-      comment: feedbackComment(rating, 'seller', hashStr(sale.id), buyer.tone),
-      title: sale.title,
-      price: sale.price,
-    });
+    if (leaves && !x.feedbackFromBuyer) x.feedbackDueAt = now + delay;
   });
-  notify('feedback', rating === 'positive' ? `⭐ Positive feedback from ${buyer.handle}` : `Neutral feedback from ${buyer.handle}`, sale.title, '/my/feedback');
 }
 
 export function cancelSale(saleId: string, why: string): void {
@@ -605,17 +742,19 @@ export function cancelSale(saleId: string, why: string): void {
         i.listingId = undefined;
       }
     }
-    s.feedback.unshift({
-      id: `fb${saleId}`,
-      t: simNow(),
-      from: sale.buyerId,
-      to: ME,
-      role: 'seller',
-      rating: 'negative',
-      comment: 'Seller never shipped. Had to cancel.',
-      title: sale.title,
-      price: sale.price,
-    });
+    if (!s.feedback.some((f) => f.id === `fbx${saleId}`))
+      s.feedback.unshift({
+        id: `fbx${saleId}`,
+        saleId,
+        t: simNow(),
+        from: sale.buyerId,
+        to: ME,
+        role: 'seller',
+        rating: 'negative',
+        comment: 'Seller never shipped. Had to cancel.',
+        title: sale.title,
+        price: sale.price,
+      });
   });
   addLedger('refund_out', -round2(sale.price + sale.shipping), `Cancelled order refunded · ${sale.title}`, saleId);
   addLedger('fee_fvf', round2(sale.fvf + sale.promoFee), `Fee credit for cancelled order · ${sale.title}`, saleId);

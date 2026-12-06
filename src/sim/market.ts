@@ -5,6 +5,7 @@ import { useGame, simNow } from '../store/game';
 import { auctionState } from './auction';
 import { World, finalOutcome } from './world';
 import type { Listing, UserListing, AuctionState } from './types';
+import type { FeedbackEntry } from '../store/types';
 import { ME } from './auction';
 
 /** Shared access to the live marketplace (bot world + the player's own listings). */
@@ -81,13 +82,36 @@ export function sellerOf(L: Listing): SellerView {
   };
 }
 
+/**
+ * Feedback score the way the big marketplaces count it: each transaction gets its own
+ * rating, but one member moves your score by at most 1 per week (their ratings that week net
+ * out to +1, 0 or −1). Percent positive uses the same counted ratings.
+ */
+export function feedbackTally(list: FeedbackEntry[]): { score: number; pct: number; positive: number; neutral: number; negative: number } {
+  const WEEK = 7 * 24 * 60 * 60 * 1000;
+  const groups = new Map<string, number>();
+  let positive = 0;
+  let neutral = 0;
+  let negative = 0;
+  for (const f of list) {
+    if (f.rating === 'positive') positive++;
+    else if (f.rating === 'negative') negative++;
+    else neutral++;
+    const k = `${f.from}|${Math.floor(f.t / WEEK)}`;
+    groups.set(k, (groups.get(k) ?? 0) + (f.rating === 'positive' ? 1 : f.rating === 'negative' ? -1 : 0));
+  }
+  let sp = 0;
+  let sn = 0;
+  for (const v of groups.values()) {
+    if (v > 0) sp++;
+    else if (v < 0) sn++;
+  }
+  return { score: sp - sn, pct: sp + sn ? Math.round((sp / (sp + sn)) * 1000) / 10 : 0, positive, neutral, negative };
+}
+
 export function mySellerView(): SellerView {
   const s = useGame.getState();
-  const fb = s.feedback.filter((f) => f.to === ME);
-  const pos = fb.filter((f) => f.rating === 'positive').length;
-  const neg = fb.filter((f) => f.rating === 'negative').length;
-  const score = pos - neg;
-  const pct = pos + neg ? Math.round((pos / (pos + neg)) * 1000) / 10 : 0;
+  const { score, pct } = feedbackTally(s.feedback.filter((f) => f.to === ME));
   return {
     id: ME,
     handle: s.profile.username,

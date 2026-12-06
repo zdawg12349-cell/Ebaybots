@@ -2,7 +2,8 @@ import { memo } from 'react';
 import { Link } from 'react-router-dom';
 import { Heart, Truck, RotateCcw, Gavel, Zap, MapPin } from 'lucide-react';
 import { getItem, CONDITION_SHORT } from '../../catalog';
-import type { Listing } from '../../sim/types';
+import type { Listing, UserListing } from '../../sim/types';
+import { activePromo } from '../../sell/promote';
 import { auctionFor, sellerOf, watcherCount, isActive, listingOutcome } from '../../sim/market';
 import { toggleWatch } from '../../sim/actions';
 import { useGame } from '../../store/game';
@@ -48,6 +49,8 @@ function ListingCardInner({ L, variant = 'grid', sponsored, sold }: { L: Listing
   const mine = a?.myStatus;
   const authOk = item.authEligible && price >= AUTH_THRESHOLD;
   const href = `/itm/${L.id}`;
+  // the player's Premium promotion: a highlighted card
+  const highlight = L.kind === 'user' && !!activePromo(L as UserListing, now)?.highlight;
   const title = (
     <h3 className={cx('line-clamp-2 font-medium text-fg group-hover:underline', variant === 'rail' ? 'text-[13px] leading-snug' : 'text-sm leading-snug')}>
       {sponsored && <span className="mr-1 align-middle text-[10px] font-semibold tracking-wide text-fg-3 uppercase">Sponsored</span>}
@@ -111,7 +114,7 @@ function ListingCardInner({ L, variant = 'grid', sponsored, sold }: { L: Listing
 
   if (variant === 'list') {
     return (
-      <article className="group relative flex gap-4 border-b border-line py-4">
+      <article className={cx('group relative flex gap-4 border-b border-line py-4', highlight && 'rounded-xl bg-bb-violet-50/60 px-3 dark:bg-bb-violet/10')}>
         <Link to={href} className="relative block h-36 w-36 shrink-0 overflow-hidden rounded-xl sm:h-48 sm:w-48" tabIndex={-1} aria-hidden>
           <ItemImage desc={coverPhoto(L)} alt="" className="h-full w-full" />
         </Link>
@@ -149,7 +152,7 @@ function ListingCardInner({ L, variant = 'grid', sponsored, sold }: { L: Listing
   return (
     <article className={cx('group relative', variant === 'rail' ? 'w-44 shrink-0 sm:w-52' : '')}>
       <Link to={href} className="block">
-        <div className="relative aspect-square overflow-hidden rounded-2xl">
+        <div className={cx('relative aspect-square overflow-hidden rounded-2xl', highlight && 'ring-2 ring-bb-violet ring-offset-2 ring-offset-surface')}>
           <ItemImage desc={coverPhoto(L)} alt={L.title} className="h-full w-full transition duration-300 group-hover:scale-[1.03]" />
           <div className="absolute top-2 left-2 flex flex-col items-start gap-1">
             {a && left > 0 && left < 3600000 && (

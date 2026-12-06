@@ -9,6 +9,7 @@ import { useClock } from '../../store/clock';
 import { pickListings, endingSoon, listingMatches } from '../../search/query';
 import { getListing, isActive } from '../../sim/market';
 import { dealOf } from '../../pricing/deals';
+import { activePromo } from '../../sell/promote';
 import type { Listing } from '../../sim/types';
 import { Rail } from '../components/Rail';
 import { HeroCarousel, type HeroSlide } from '../components/HeroCarousel';
@@ -57,10 +58,12 @@ function useHomeRails() {
       pickListings((L) => now - L.start < 20 * 60000 && L.photos > 0, 60, seed + 2).sort((a, b) => b.start - a.start),
       16,
     );
-    const sponsored = take(
-      pickListings((L) => L.promoted && L.photos >= 2, 40, seed + 3),
-      12,
-    );
+    // the player's Featured / Premium listings lead the sponsored row
+    const mine = useGame
+      .getState()
+      .listings.filter((L) => isActive(L, now) && activePromo(L, now)?.home)
+      .sort((a, b) => (activePromo(b, now)?.rank ?? 0) - (activePromo(a, now)?.rank ?? 0));
+    const sponsored = take([...mine, ...pickListings((L) => L.promoted && L.photos >= 2, 40, seed + 3)], 12);
     const auth = take(
       pickListings((L) => getItem(L.itemId).authEligible && L.price >= AUTH_THRESHOLD && honest(L), 40, seed + 4),
       14,
