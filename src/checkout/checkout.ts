@@ -7,6 +7,7 @@ import { planShipment } from '../shipping/shipping';
 import { useGame, simNow, addLedger, money, notify } from '../store/game';
 import type { Address, Purchase, Place, SavedCheckout } from '../store/types';
 import { recordSales } from '../store/live';
+import { dropSafetyCopy } from '../lib/persist';
 import { getListing, isActive, isUserListing, sellerOf } from '../sim/market';
 import { reserveForMe, botMessage } from '../sim/actions';
 import { ME } from '../sim/auction';
@@ -153,6 +154,8 @@ export function forgetSavedDetails(): void {
     s.checkout.askedToSave = false;
     s.checkout.verifiedEmails = [];
   });
+  // the session-start safety copy of the save still has them: remove it too
+  void dropSafetyCopy('game');
 }
 
 export function isEmailVerified(email: string): boolean {

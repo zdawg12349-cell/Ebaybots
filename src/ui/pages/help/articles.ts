@@ -818,7 +818,13 @@ export const ARTICLES: HelpArticle[] = [
         h: 'Backups and starting over',
         blocks: [
           {
-            p: 'In [Settings › Your data](/my/settings) you can download a backup file, restore one, or erase everything and start a brand-new game. Clearing your browser’s site data also erases your game.',
+            p: 'Your game saves itself as you play, including drafts: the sell form saves as you type. The save stays when BotBay updates.',
+          },
+          {
+            p: 'In [Settings › Your data](/my/settings) you can download a backup file (it includes your photos), restore one in any browser or on any device, or erase everything and start a brand-new game. Clearing your browser’s site data also erases your game, so download a backup first.',
+          },
+          {
+            p: 'Installing BotBay as an app (in Chrome: the install icon in the address bar) gives it its own icon, and the browser then keeps its data even when the device is low on space.',
           },
         ],
       },

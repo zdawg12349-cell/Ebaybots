@@ -148,9 +148,13 @@ function Lightbox({
   const n = photos.length;
   const [scale, setScale] = useState(1);
   const closeRef = useRef<HTMLButtonElement>(null);
+  // latest props in a ref, so the key handler and the initial focus are set up once, not on every render
+  const live = useRef({ index, n, onClose, onIndex });
+  live.current = { index, n, onClose, onIndex };
   useEffect(() => {
     closeRef.current?.focus();
     const h = (e: KeyboardEvent) => {
+      const { index, n, onClose, onIndex } = live.current;
       if (e.key === 'Escape') onClose();
       if (e.key === 'ArrowRight') onIndex((index + 1) % n);
       if (e.key === 'ArrowLeft') onIndex((index - 1 + n) % n);
@@ -159,7 +163,7 @@ function Lightbox({
     };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
-  }, [index, n, onClose, onIndex]);
+  }, []);
   useEffect(() => setScale(1), [index]);
   const cur = photos[index];
   const p = usePhoto(cur, 'full', { localOnly, priority: 3 });

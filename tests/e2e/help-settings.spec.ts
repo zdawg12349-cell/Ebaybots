@@ -1,6 +1,27 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, startGame } from './fixtures';
 
+declare global {
+  function photoDb<T = unknown>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest): Promise<T>;
+}
+
+test.beforeEach(async ({ page }) => {
+  // a tiny raw IndexedDB helper for reaching the photo store from tests
+  await page.addInitScript(() => {
+    (window as unknown as { photoDb: unknown }).photoDb = (mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest) =>
+      new Promise((resolve, reject) => {
+        const open = indexedDB.open('botbay-photos');
+        open.onupgradeneeded = () => open.result.createObjectStore('photos');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const req = fn(open.result.transaction('photos', mode).objectStore('photos'));
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        };
+      });
+  });
+});
+
 test.describe('help center', () => {
   test.beforeEach(async ({ page }) => startGame(page));
 
@@ -55,8 +76,11 @@ test.describe('settings', () => {
     await expect(page.getByText('Skipped ahead 1 min')).toBeVisible();
   });
 
-  test('backup download, and erase everything starts a new game', async ({ page }) => {
+  test('backup download (photos included), and erase everything starts a new game', async ({ page }) => {
     await page.goto('/my/settings');
+    await expect(page.getByText('Everything saves automatically')).toBeVisible();
+    // one of the player's photos, as the sell form and the 3D inspection store them
+    await page.evaluate(() => photoDb('readwrite', (s) => s.put(new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/jpeg' }), 'ph-backup-test')));
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Download a backup' }).click();
     const file = await download;
@@ -66,6 +90,8 @@ test.describe('settings', () => {
     const saved = JSON.parse(readFileSync(backup, 'utf8'));
     expect(saved.app).toBe('botbay');
     expect(saved.state.checkout.saved).toBeNull(); // Autofill details are never exported
+    expect(saved.photos).toContainEqual(['ph-backup-test', 'image/jpeg', 'AQIDBA==']);
+    expect(saved.live).toHaveProperty('sales');
 
     const name = (await page.locator('header').getByText(/^Hi /).textContent())!;
     await page.getByRole('button', { name: 'Erase everything' }).click();
@@ -84,5 +110,11 @@ test.describe('settings', () => {
     await page.locator('input[type="file"][accept*="json"]').setInputFiles(backup);
     await expect(page.getByText('Save imported')).toBeVisible();
     await expect(page.locator('header').getByText(/^Hi /)).toHaveText(name, { timeout: 30_000 });
+    // …with the photos
+    const bytes = await page.evaluate(async () => {
+      const b = await photoDb<Blob | undefined>('readonly', (s) => s.get('ph-backup-test'));
+      return b ? [...new Uint8Array(await b.arrayBuffer())] : null;
+    });
+    expect(bytes).toEqual([1, 2, 3, 4]);
   });
 });

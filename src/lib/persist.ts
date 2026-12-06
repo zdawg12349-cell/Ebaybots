@@ -1,4 +1,4 @@
-import { createStore, get, set, del, clear, type UseStore } from 'idb-keyval';
+import { createStore, get, set, del, clear, entries, setMany, type UseStore } from 'idb-keyval';
 import type { StoreApi, UseBoundStore } from 'zustand';
 
 /**
@@ -40,21 +40,45 @@ function readLsPending<T>(key: string): Envelope<T> | undefined {
   }
 }
 
+/**
+ * Thrown when a save exists but can't be read. Boot stops instead of starting a fresh game,
+ * because a fresh game would autosave over the player's real one.
+ */
+export class SaveReadError extends Error {}
+
+const PREV = ':prev';
+
+/**
+ * Load a saved value. Returns undefined only when nothing was ever saved under `key`.
+ * On every successful load the save is also copied to `key:prev`, a safety copy from the
+ * start of this session that is used if the main copy ever goes missing.
+ */
 export async function loadKey<T>(key: string): Promise<T | undefined> {
+  let raw: Envelope<T> | undefined;
+  let prev: Envelope<T> | undefined;
   try {
-    const raw = await get<Envelope<T>>(key, kvStore());
-    // A snapshot written synchronously while the page was closing wins if it is newer
-    const ls = readLsPending<T>(key);
-    if (ls && ls.v === SCHEMA_VERSION && (!raw || (ls.t ?? 0) > (raw.t ?? 0))) {
-      await saveKey(key, ls.data, ls.t);
-      return ls.data;
-    }
-    if (!raw || raw.v !== SCHEMA_VERSION) return undefined;
-    return raw.data;
+    [raw, prev] = await Promise.all([get<Envelope<T>>(key, kvStore()), get<Envelope<T>>(key + PREV, kvStore())]);
   } catch (e) {
     console.warn('[persist] load failed', key, e);
-    return undefined;
+    throw new SaveReadError('Your save couldn’t be read just now. Nothing was changed or overwritten: reload the page to try again.');
   }
+  if (raw && raw.v > SCHEMA_VERSION) {
+    // saved by a newer build (another tab already updated); never downgrade or overwrite it
+    throw new SaveReadError('Your save was made by a newer version of BotBay. Reload the page to get the update.');
+  }
+  // A snapshot written synchronously while the page was closing wins if it is newer
+  const ls = readLsPending<T>(key);
+  let best: Envelope<T> | undefined = raw?.v === SCHEMA_VERSION ? raw : undefined;
+  if (ls && ls.v === SCHEMA_VERSION && (!best || (ls.t ?? 0) > (best.t ?? 0))) best = ls;
+  if (!best && prev?.v === SCHEMA_VERSION) best = prev;
+  if (!best) return undefined;
+  if (best !== raw) await saveKey(key, best.data, best.t);
+  try {
+    await set(key + PREV, { v: SCHEMA_VERSION, data: best.data, t: best.t }, kvStore());
+  } catch {
+    /* the safety copy is best-effort */
+  }
+  return best.data;
 }
 
 export async function saveKey<T>(key: string, data: T, t = Date.now()): Promise<void> {
@@ -122,6 +146,41 @@ export async function loadPhoto(id: string): Promise<Blob | undefined> {
 }
 export async function deletePhoto(id: string): Promise<void> {
   await del(id, photoStore());
+}
+
+/**
+ * Delete the session-start safety copy of `key`, so data the player chose to forget (saved
+ * checkout details) doesn't live on in it. The next load makes a fresh copy.
+ */
+export async function dropSafetyCopy(key: string): Promise<void> {
+  try {
+    await del(key + PREV, kvStore());
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Every stored photo (the player's listing photos, studio shots and inspection screenshots). */
+export async function allPhotos(): Promise<[string, Blob][]> {
+  return (await entries<string, Blob>(photoStore())).filter(([, b]) => b instanceof Blob);
+}
+export async function putPhotos(list: [string, Blob][]): Promise<void> {
+  if (list.length) await setMany(list, photoStore());
+}
+
+/**
+ * Ask the browser to keep BotBay's data even when the device runs low on space. Without this
+ * Chrome may quietly evict a site's storage, which on small-disk laptops (Chromebooks) can
+ * happen. Chrome grants it automatically for sites that are bookmarked, installed, or used often.
+ */
+export async function requestPersistentStorage(): Promise<boolean> {
+  try {
+    if (!navigator.storage?.persist) return false;
+    if (await navigator.storage.persisted()) return true;
+    return await navigator.storage.persist();
+  } catch {
+    return false;
+  }
 }
 
 export async function wipeEverything(): Promise<void> {

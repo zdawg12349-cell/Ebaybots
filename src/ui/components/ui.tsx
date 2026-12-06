@@ -30,19 +30,26 @@ export function Modal({
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
   useScrollLock(open);
+  // Callers usually pass an inline onClose, which is a new function on every render, and the
+  // game clock re-renders pages every tick. Keeping it in a ref lets the focus effect below run
+  // only when the dialog opens or closes, so it never pulls the cursor out of a field mid-typing.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     if (!open) return;
     const prev = document.activeElement as HTMLElement | null;
     const el = ref.current;
     const focusables = () => [...(el?.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])') ?? [])].filter((x) => !x.hasAttribute('disabled'));
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      // never steal focus from a field the player has already clicked into
+      if (el?.contains(document.activeElement)) return;
       const auto = el?.querySelector<HTMLElement>('[data-autofocus]');
       (auto ?? focusables()[0] ?? el)?.focus();
     }, 20);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        closeRef.current();
       }
       if (e.key === 'Tab') {
         const f = focusables();
@@ -60,10 +67,11 @@ export function Modal({
     };
     window.addEventListener('keydown', onKey, true);
     return () => {
+      clearTimeout(timer);
       window.removeEventListener('keydown', onKey, true);
       prev?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
   if (!open) return null;
   const w = {
     sm: 'max-w-sm',

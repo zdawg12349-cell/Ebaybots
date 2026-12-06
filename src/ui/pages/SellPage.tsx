@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Boxes, Tag, Sparkles, AlertTriangle, Plus, X, Gavel, ShoppingCart, Truck, RotateCcw, Megaphone, Save, Trash2, CheckCircle2, Wand2, Info } from 'lucide-react';
 import { useGame, simNow, toast } from '../../store/game';
@@ -78,6 +78,9 @@ function Section({ id, n, title, children, done }: { id: string; n: number; titl
   );
 }
 
+/** The form without its photos, to compare against what was first loaded. */
+const formSnapshot = (f: SellForm) => JSON.stringify({ ...f, photoIds: [] });
+
 export default function SellPage() {
   const { draftId, invId, listingId } = useParams();
   const nav = useNavigate();
@@ -94,8 +97,42 @@ export default function SellPage() {
   const [reviewing, setReviewing] = useState(false);
   useTitle('Sell an item');
 
-  // initialise from the route once
+  /* ── autosave: the form saves itself as a draft a moment after each change, and when the
+     player leaves, so nothing typed is ever lost. Revising a live listing is not autosaved. ── */
+  const pendingRef = useRef<{ form: SellForm; draftId?: string } | null>(null);
+  const stopRef = useRef(false);
+  const baselineRef = useRef('');
+  const flushAutosave = (): string | undefined => {
+    const p = pendingRef.current;
+    pendingRef.current = null;
+    if (!p || stopRef.current) return undefined;
+    // the draft may have been deleted (here or in Seller Hub) since the save was scheduled
+    const id = p.draftId && !useGame.getState().drafts.some((d) => d.id === p.draftId) ? undefined : p.draftId;
+    return saveDraft(p.form, id);
+  };
+  const flushRef = useRef(flushAutosave);
+  flushRef.current = flushAutosave;
+  useEffect(() => () => void flushRef.current(), []);
   useEffect(() => {
+    if (!form || !dirty || listingId || form.itemId === null) return;
+    // just opening an item (and its automatic photos) isn't worth a draft; a real edit is
+    if (!curDraft && formSnapshot(form) === baselineRef.current) return;
+    pendingRef.current = { form, draftId: curDraft };
+    const t = setTimeout(() => {
+      const id = flushRef.current();
+      if (id) {
+        setCurDraft(id);
+        setDirty(false);
+      }
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [form, dirty, curDraft, listingId]);
+
+  // initialise from the route (again whenever it changes)
+  useEffect(() => {
+    flushRef.current(); // keep anything typed on the previous route
+    stopRef.current = false;
+    setCurDraft(draftId);
     if (draftId) {
       const d = useGame.getState().drafts.find((x) => x.id === draftId);
       setForm(d ? JSON.parse(JSON.stringify(d.data)) : null);
@@ -129,7 +166,12 @@ export default function SellPage() {
       } else setForm(null);
     } else setForm(emptySellForm());
     setDirty(false);
+    baselineRef.current = '';
   }, [draftId, invId, listingId]);
+  // the form as first loaded, to tell a real edit from simply opening an item
+  useEffect(() => {
+    if (form && !baselineRef.current) baselineRef.current = formSnapshot(form);
+  }, [form]);
 
   const inv = form?.invId ? inventory.find((i) => i.id === form.invId) : undefined;
   const item = form?.itemId != null ? getItem(form.itemId) : null;
@@ -276,17 +318,20 @@ export default function SellPage() {
   };
 
   const post = () => {
+    pendingRef.current = null;
     const r = createListing(form, curDraft);
     if (!r.ok) {
       setReviewing(false);
       setErrors(r.errors ?? {});
       return;
     }
+    stopRef.current = true;
     toast('Your item is listed!', 'Bots can find it right away. Watch for offers, questions and bids.', 'success', `/itm/${r.id}`);
     nav(`/itm/${r.id}`);
   };
 
   const onSaveDraft = () => {
+    pendingRef.current = null;
     const id = saveDraft(form, curDraft);
     setCurDraft(id);
     setDirty(false);
@@ -306,7 +351,8 @@ export default function SellPage() {
             </button>
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {!listingId && <span className="text-xs text-fg-3">Changes save automatically</span>}
           <button className="btn-secondary btn-sm" onClick={onSaveDraft} disabled={!dirty && !!curDraft}>
             <Save size={14} /> {curDraft && !dirty ? 'Draft saved' : 'Save draft'}
           </button>
@@ -314,6 +360,8 @@ export default function SellPage() {
             <button
               className="btn-ghost btn-sm text-fg-3"
               onClick={() => {
+                pendingRef.current = null;
+                stopRef.current = true;
                 deleteDraft(curDraft);
                 toast('Draft deleted');
                 nav('/sell');

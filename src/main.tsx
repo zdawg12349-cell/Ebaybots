@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import { bootEngine } from './sim/engine';
-import { flushPending } from './lib/persist';
+import { flushPending, requestPersistentStorage } from './lib/persist';
 import { Logo } from './ui/layout/Logo';
 import { useGame, setSpeed, warp } from './store/game';
 
@@ -46,6 +46,8 @@ function Boot() {
       try {
         const appP = import('./App');
         await bootEngine((m) => alive && setMsg(m));
+        // keep the save safe from the browser clearing space on small-disk devices
+        void requestPersistentStorage();
         const { App } = await appP;
         if (alive) setReady(() => App);
       } catch (e) {

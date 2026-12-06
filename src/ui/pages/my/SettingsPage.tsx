@@ -4,7 +4,8 @@ import { User, Palette, Volume2, Box, Image as ImageIcon, Gauge, Store, Lock, Da
 import { useGame, setSpeed, warp, toast } from '../../../store/game';
 import { CITIES, cityLabel } from '../../../bots/locations';
 import { forgetSavedDetails } from '../../../checkout/checkout';
-import { wipeEverything, flushPending } from '../../../lib/persist';
+import { wipeEverything, flushPending, allPhotos, putPhotos, requestPersistentStorage } from '../../../lib/persist';
+import { useLive } from '../../../store/live';
 import type { Settings } from '../../../store/types';
 import { Toggle, Field, Modal } from '../../components/ui';
 import { MyAvatar } from '../../components/Avatar';
@@ -61,30 +62,61 @@ export default function SettingsPage() {
     toast('Profile saved', undefined, 'success');
   };
 
-  const exportSave = () => {
-    // Saved checkout details (Autofill) are never written to a file; a restore never reads them either
-    const state = { ...useGame.getState(), checkout: { saved: null, verifiedEmails: [], askedToSave: false } };
-    const data = JSON.stringify({ app: 'botbay', v: 1, exportedAt: Date.now(), state });
-    const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `botbay-save-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const [busy, setBusy] = useState<'' | 'export' | 'import'>('');
+  const [persisted, setPersisted] = useState<boolean | null>(null);
+  useEffect(() => {
+    navigator.storage?.persisted?.().then(setPersisted, () => setPersisted(null));
+  }, []);
+
+  const exportSave = async () => {
+    setBusy('export');
+    try {
+      // Saved checkout details (Autofill) are never written to a file; a restore never reads them either
+      const state = { ...useGame.getState(), checkout: { saved: null, verifiedEmails: [], askedToSave: false } };
+      // every photo too: listing photos, 3D studio shots and inspection screenshots
+      const photos = await Promise.all((await allPhotos()).map(async ([id, blob]) => [id, blob.type, await blobToBase64(blob)] as [string, string, string]));
+      const live = { sales: useLive.getState().sales, version: useLive.getState().version };
+      const data = JSON.stringify({ app: 'botbay', v: 2, exportedAt: Date.now(), state, live, photos });
+      const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `botbay-save-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast('Backup downloaded', `Everything, including ${photos.length} photo${photos.length === 1 ? '' : 's'}. Keep the file somewhere safe.`, 'success');
+    } catch (e) {
+      toast('Couldn’t make a backup', e instanceof Error ? e.message : undefined, 'error');
+    } finally {
+      setBusy('');
+    }
   };
 
   const importSave = async (f: File) => {
+    setBusy('import');
     try {
       const parsed = JSON.parse(await f.text());
       if (parsed?.app !== 'botbay' || !parsed.state?.profile || !Array.isArray(parsed.state.ledger)) throw new Error('Not a BotBay save file.');
       // Never import saved card details from a file
       parsed.state.checkout = { saved: null, verifiedEmails: [], askedToSave: false };
+      if (Array.isArray(parsed.photos)) {
+        const list: [string, Blob][] = [];
+        for (const p of parsed.photos) {
+          if (!Array.isArray(p) || typeof p[0] !== 'string' || typeof p[2] !== 'string') continue;
+          const type = typeof p[1] === 'string' && /^image\/[a-z+.-]+$/.test(p[1]) ? p[1] : 'image/jpeg';
+          list.push([p[0], base64ToBlob(p[2], type)]);
+        }
+        await putPhotos(list);
+      }
       useGame.setState(() => parsed.state, true);
+      if (parsed.live && typeof parsed.live.sales === 'object') useLive.setState({ sales: parsed.live.sales, version: Number(parsed.live.version) || 0 });
       flushPending();
       toast('Save imported', 'Reloading…', 'success');
       setTimeout(() => location.reload(), 600);
     } catch (e) {
       toast('Couldn’t import that file', e instanceof Error ? e.message : undefined, 'error');
+      setBusy('');
+    } finally {
+      if (fileRef.current) fileRef.current.value = '';
     }
   };
 
@@ -291,13 +323,30 @@ export default function SettingsPage() {
 
       <Card id="data" icon={Database} title="Your data">
         <div className="flex flex-wrap gap-2">
-          <button className="btn-secondary btn-sm" onClick={exportSave}>
-            <Download size={14} /> Download a backup
+          <button className="btn-secondary btn-sm" onClick={exportSave} disabled={!!busy}>
+            <Download size={14} /> {busy === 'export' ? 'Preparing backup…' : 'Download a backup'}
           </button>
-          <button className="btn-secondary btn-sm" onClick={() => fileRef.current?.click()}>
-            <Upload size={14} /> Restore from backup
+          <button className="btn-secondary btn-sm" onClick={() => fileRef.current?.click()} disabled={!!busy}>
+            <Upload size={14} /> {busy === 'import' ? 'Restoring…' : 'Restore from backup'}
           </button>
           <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={(e) => e.target.files?.[0] && importSave(e.target.files[0])} />
+        </div>
+        <div className="space-y-1.5 text-sm text-fg-2">
+          <p>
+            <strong className="text-fg">Everything saves automatically</strong> as you play: your money, purchases, listings, drafts, messages, photos and settings. It’s kept in this browser on this
+            device, and it stays when BotBay updates.
+          </p>
+          <p>A backup file holds all of it, photos included, so you can move your game to another browser or device.</p>
+          {persisted === true && <p className="text-bb-green">✓ This browser has agreed to keep your save even when the device is low on space.</p>}
+          {persisted === false && (
+            <p>
+              Tip: bookmark BotBay or install it as an app so the browser never clears your save to free up space.{' '}
+              <button className="link" onClick={async () => setPersisted(await requestPersistentStorage())}>
+                Ask the browser to keep it
+              </button>
+            </p>
+          )}
+          <p className="text-fg-3">Clearing your browser’s site data for BotBay erases the save, so download a backup first.</p>
         </div>
         <div className="rounded-xl border-2 border-red-200 p-4 dark:border-red-500/30">
           <div className="flex items-center gap-2 font-semibold text-bb-red">
@@ -345,4 +394,20 @@ export default function SettingsPage() {
       </Modal>
     </div>
   );
+}
+
+function blobToBase64(b: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1] ?? '');
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(b);
+  });
+}
+
+function base64ToBlob(b64: string, type: string): Blob {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type });
 }

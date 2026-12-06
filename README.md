@@ -12,7 +12,13 @@ You start with $1,000 of fake money and a closet of things to sell. You can buy,
 
 **https://zdawg12349-cell.github.io/Ebaybots/**
 
-This works on any computer with a modern browser, including Chromebooks. Your game is saved in that browser.
+This works on any computer with a modern browser, including Chromebooks.
+
+**Your game saves itself.** Everything is stored in that browser on that device: money, purchases, listings, drafts (the sell form autosaves as you type), messages, photos and settings. It stays when the site updates. To keep it extra safe:
+
+- **Install it as an app.** In Chrome, use the install icon at the right of the address bar, or ⋮ → **Cast, save and share → Install page as app**. You get a BotBay icon on the shelf, and Chrome keeps an installed app's data even when the device is low on space.
+- **Download a backup now and then:** **My BotBay → Settings → Your data → Download a backup**. The file holds everything, photos included. **Restore from backup** puts it back, in any browser or on any device. Saved card details are never included.
+- Clearing the browser's site data for BotBay erases the save, so download a backup first.
 
 The site is rebuilt and republished automatically by GitHub Actions (`.github/workflows/pages.yml`) every time this branch changes. **One-time setup:** in the repository on GitHub, go to **Settings → Pages**, and under **Build and deployment → Source**, choose **GitHub Actions**. Then open the **Actions** tab, pick **Deploy to GitHub Pages** and press **Run workflow** (or push any change).
 
@@ -222,14 +228,15 @@ Each spec item and the files that implement it.
 
 ### §12 Polish
 
-| Feature                                                             | Where                                                                                    |
-| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Responsive layout, mobile menu and filter drawers                   | `src/ui/layout/Header.tsx`, `src/ui/pages/SearchPage.tsx`                                |
-| Light/dark theme with accessible contrast tokens                    | `src/index.css`                                                                          |
-| Skeleton loaders, toasts, micro-interactions                        | `src/ui/components/PageSkeleton.tsx`, `src/ui/layout/Toaster.tsx`                        |
-| Keyboard navigation, skip link, shortcuts (`?`)                     | `src/ui/components/ShortcutsLayer.tsx`, `src/ui/layout/Layout.tsx`                       |
-| Footer + help pages written for the simulation, on-device assistant | `src/ui/layout/Footer.tsx`, `src/ui/pages/HelpPage.tsx`, `src/ui/pages/help/articles.ts` |
-| Virtualised results; search < 100 ms                                | `src/ui/pages/SearchPage.tsx`, `src/search/search.test.ts`                               |
+| Feature                                                                                                                   | Where                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Responsive layout, mobile menu and filter drawers                                                                         | `src/ui/layout/Header.tsx`, `src/ui/pages/SearchPage.tsx`                                |
+| Light/dark theme with accessible contrast tokens                                                                          | `src/index.css`                                                                          |
+| Skeleton loaders, toasts, micro-interactions                                                                              | `src/ui/components/PageSkeleton.tsx`, `src/ui/layout/Toaster.tsx`                        |
+| Keyboard navigation, skip link, shortcuts (`?`)                                                                           | `src/ui/components/ShortcutsLayer.tsx`, `src/ui/layout/Layout.tsx`                       |
+| Footer + help pages written for the simulation, on-device assistant                                                       | `src/ui/layout/Footer.tsx`, `src/ui/pages/HelpPage.tsx`, `src/ui/pages/help/articles.ts` |
+| Virtualised results; search < 100 ms                                                                                      | `src/ui/pages/SearchPage.tsx`, `src/search/search.test.ts`                               |
+| Autosave with a session-start safety copy; never overwrites an unreadable save; full backups with photos; installable app | `src/lib/persist.ts`, `src/ui/pages/my/SettingsPage.tsx`, `public/manifest.webmanifest`  |
 
 ---
 
@@ -240,7 +247,8 @@ Each spec item and the files that implement it.
   - world size and proxy-bidding rules;
   - search speed and typo tolerance;
   - the sim engine end to end: buy → ship → unbox → keep → resell, claims, auctions, offers, messages, reports, and bots buying player listings;
-  - the help articles.
+  - the help articles;
+  - save safety: the safety copy, refusing to overwrite a save from a newer version.
 - **End-to-end tests** (`npm run e2e`) cover:
   - the first visit;
   - every route;
@@ -252,7 +260,8 @@ Each spec item and the files that implement it.
   - the wallet limit;
   - selling: BotCheck, fees, review, sale, shipping, drafts;
   - after a purchase: tracking, delivery, 3D unboxing, keep, resell, returns and cases;
-  - help and settings: theme, speed, backup, erase;
+  - help and settings: theme, speed, backup with photos, restore, erase;
+  - typing is never interrupted: pop-ups, checkout, the email code, the sell form, settings and search, each typed slowly across many clock ticks;
   - phone layouts.
 - **Accessibility** (`tests/e2e/a11y.spec.ts`) runs axe-core with the WCAG 2.1 A/AA rules on every route in both light and dark mode. This includes forms in their error states.
 
