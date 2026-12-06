@@ -57,7 +57,7 @@ function BrowseRedirect() {
 export function App() {
   useThemeSync();
   return (
-    <BrowserRouter>
+    <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '') || '/'}>
       <ShortcutsLayer />
       <WelcomeModal />
       <Routes>

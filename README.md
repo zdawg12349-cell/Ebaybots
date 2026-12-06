@@ -8,7 +8,17 @@ You start with $1,000 of fake money and a closet of things to sell. You can buy,
 
 ---
 
-## Quick start
+## Play in your browser (no install)
+
+**https://zdawg12349-cell.github.io/Ebaybots/**
+
+This works on any computer with a modern browser, including Chromebooks. Your game is saved in that browser.
+
+The site is rebuilt and republished automatically by GitHub Actions (`.github/workflows/pages.yml`) every time this branch changes. **One-time setup:** in the repository on GitHub, go to **Settings → Pages**, and under **Build and deployment → Source**, choose **GitHub Actions**. Then open the **Actions** tab, pick **Deploy to GitHub Pages** and press **Run workflow** (or push any change).
+
+---
+
+## Quick start (run it yourself)
 
 Requires Node 20+.
 

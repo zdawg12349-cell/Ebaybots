@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
+  // '/' locally; the GitHub Pages build sets BASE_PATH to '/<repo>/' (see .github/workflows/pages.yml)
+  base: process.env.BASE_PATH || '/',
   plugins: [react(), tailwindcss()],
   build: {
     target: 'es2022',

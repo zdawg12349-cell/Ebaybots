@@ -330,7 +330,7 @@ export default function SettingsPage() {
                 } catch {
                   /* ignore */
                 }
-                location.href = '/';
+                location.href = import.meta.env.BASE_URL;
               }}
             >
               Erase and restart
