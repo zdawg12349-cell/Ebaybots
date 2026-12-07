@@ -27,6 +27,7 @@ export default function Bids() {
   const auctions = useGame((s) => s.auctions);
   const offers = useGame((s) => s.offers);
   const cart = useGame((s) => s.cart);
+  const sco = useGame((s) => s.secondChance);
   const now = useNow(1000);
   const nav = useNavigate();
   const rows = auctions
@@ -119,6 +120,14 @@ export default function Bids() {
                               </button>
                             )}
                             {won && paid && <span className="text-xs font-semibold text-bb-green">Paid</span>}
+                            {(() => {
+                              const o = sco.find((x) => x.listingId === L!.id && x.status === 'open');
+                              return o ? (
+                                <Link to={`/itm/${L!.id}`} className="btn-primary btn-sm">
+                                  Second Chance Offer: {money(o.price)}
+                                </Link>
+                              ) : null;
+                            })()}
                           </div>
                         </li>
                       );

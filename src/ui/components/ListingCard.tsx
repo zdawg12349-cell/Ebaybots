@@ -4,13 +4,13 @@ import { Heart, Truck, RotateCcw, Gavel, Zap, MapPin } from 'lucide-react';
 import { getItem, CONDITION_SHORT } from '../../catalog';
 import type { Listing, UserListing } from '../../sim/types';
 import { activePromo } from '../../sell/promote';
-import { auctionFor, sellerOf, watcherCount, isActive, listingOutcome } from '../../sim/market';
+import { auctionFor, sellerOf, watcherCount, isActive, listingOutcome, isTopRatedPlus } from '../../sim/market';
 import { toggleWatch } from '../../sim/actions';
 import { useGame } from '../../store/game';
 import { useNow } from '../../store/clock';
 import { coverPhoto } from '../../images/photos';
 import { ItemImage } from './ItemImage';
-import { TopRatedBadge } from './ui';
+import { TopRatedBadge, TopRatedPlusBadge } from './ui';
 import { cx, money, timeLeft, compact, dateShort } from '../format';
 import { AUTH_THRESHOLD } from '../../checkout/checkout';
 
@@ -77,6 +77,7 @@ function ListingCardInner({ L, variant = 'grid', sponsored, sold }: { L: Listing
               <span>{a.bidCount ? `${a.bidCount} bid${a.bidCount > 1 ? 's' : ''}` : 'No bids'}</span>
               <span aria-hidden>·</span>
               <span className={cx('tabular-nums', left < 60000 ? 'font-bold text-bb-red' : left < 300000 ? 'font-semibold text-bb-orange' : '')}>{timeLeft(left)}</span>
+              {L.buyNow && !a.bidCount ? <span className="w-full text-fg-2">or Buy It Now {money(L.buyNow)}</span> : null}
             </div>
           ) : (
             <div className="text-xs text-fg-2">Buy It Now{L.acceptsOffers && <span> or Best Offer</span>}</div>
@@ -136,7 +137,7 @@ function ListingCardInner({ L, variant = 'grid', sponsored, sold }: { L: Listing
               <span>
                 {seller.handle} ({compact(seller.feedbackScore)}) {seller.positivePct}%
               </span>
-              {seller.level === 'top' && <TopRatedBadge small />}
+              {isTopRatedPlus(L) ? <TopRatedPlusBadge small /> : seller.level === 'top' && <TopRatedBadge small />}
               <span className="inline-flex items-center gap-0.5">
                 <MapPin size={11} aria-hidden /> {seller.city.cc === 'US' ? `${seller.city.name}, ${seller.city.region}` : seller.city.country}
               </span>

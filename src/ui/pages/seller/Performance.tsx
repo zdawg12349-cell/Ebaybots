@@ -1,12 +1,12 @@
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Circle, ThumbsUp, ThumbsDown, Minus } from 'lucide-react';
+import { CheckCircle2, Circle, ThumbsUp, ThumbsDown, Minus, Award } from 'lucide-react';
 import { useGame } from '../../../store/game';
 import { useNow } from '../../../store/clock';
-import { mySellerLevel } from '../../../sim/market';
+import { mySellerLevel, isTopRatedPlus, TRP_HANDLING } from '../../../sim/market';
 import { ME } from '../../../sim/auction';
-import { sellingLimits } from '../../../economy/economy';
+import { sellingLimits, FVF_RATE, TRP_DISCOUNT } from '../../../economy/economy';
 import { getBot } from '../../../bots/botGen';
-import { Progress, Stars } from '../../components/ui';
+import { Progress, Stars, TopRatedPlusBadge } from '../../components/ui';
 import { HubHeader } from './SellerHub';
 import { LEVEL_META, SellerLevelBadge } from './shared';
 import { money, pct, ago, cx } from '../../format';
@@ -35,6 +35,9 @@ export default function Performance() {
   const avg = (k: 'described' | 'communication' | 'shippingTime' | 'shippingCost') => (withStars.length ? withStars.reduce((a, f) => a + (f.stars![k] ?? 0), 0) / withStars.length : 0);
   const active = listings.filter((l) => l.status === 'active');
   const activeValue = active.reduce((a, l) => a + l.price, 0);
+  const trpCount = active.filter((l) => isTopRatedPlus(l)).length;
+  // the fee each sale would have paid at the full rate, less what it did pay
+  const trpSaved = sales.reduce((a, x) => a + Math.max(0, Math.round((x.price + x.shipping) * FVF_RATE * 100) / 100 - x.fvf), 0);
 
   const criteria = [
     { label: 'Completed sales', detail: `${completed} of 10 for Top Rated (3 for a first rating)`, ok: completed >= 10, value: Math.min(1, completed / 10) },
@@ -75,6 +78,26 @@ export default function Performance() {
             </li>
           ))}
         </ul>
+      </section>
+
+      <section className="card p-5" aria-labelledby="trp-title">
+        <h2 id="trp-title" className="mb-1 flex items-center gap-2 font-bold">
+          <Award size={18} className="text-bb-violet" /> Top Rated Plus
+        </h2>
+        <p className="text-sm text-fg-2">
+          As a Top Rated seller, any listing with 30-day returns and handling of {TRP_HANDLING} min or less is Top Rated Plus: it shows the <TopRatedPlusBadge small /> badge, buyers trust it a little
+          more, and you pay {Math.round(TRP_DISCOUNT * 100)}% less final value fee when it sells.
+        </p>
+        <div className="mt-3 text-sm">
+          {level === 'top' ? (
+            <span className="font-semibold text-bb-green">
+              You’re Top Rated: {trpCount} of {active.length} active listing{active.length === 1 ? '' : 's'} qualif{trpCount === 1 ? 'ies' : 'y'}.
+            </span>
+          ) : (
+            <span className="text-fg-3">Reach Top Rated (the checklist above) to unlock it.</span>
+          )}
+          {trpSaved > 0 && <div className="mt-1 text-xs text-fg-3">Saved so far on Top Rated Plus sales: {money(trpSaved)} in fees.</div>}
+        </div>
       </section>
 
       <div className="grid gap-6 lg:grid-cols-2">

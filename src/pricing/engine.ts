@@ -39,7 +39,15 @@ export interface Valuation {
   factors: Factor[];
   /** 0..1 how suspicious the listing looks */
   risk: number;
+  /**
+   * The most a comparison shopper pays for the item itself, because the same thing is (or just
+   * was) on Daily Deals for less. Unset when no deal weighs on the price.
+   */
+  cap?: number;
 }
+
+/** How far above a deal's price a buyer will still go, for convenience or impatience. */
+const CAP_SLACK: Record<string, number> = { impatient: 1.05, collector: 1.03, premium: 1.02 };
 
 const KEYWORDS: [RegExp, number, string][] = [
   [/\bsealed\b/i, 1.06, '“sealed” in the text'],
@@ -145,6 +153,8 @@ export function willingnessToPay(bot: Bot, v: Valuation, r: Rng, inInterests: bo
   if (inInterests && bot.personality === 'collector') wtp *= 1.08;
   if (bot.personality === 'bargain' && v.risk > 0.4) wtp *= 0.85;
   if ((bot.personality === 'collector' || bot.personality === 'impatient') && v.risk > 0.4) wtp *= 0.8;
+  // nobody pays much more than they could get the same thing for on Daily Deals
+  if (v.cap !== undefined) wtp = Math.min(wtp, v.cap * (CAP_SLACK[bot.personality] ?? 1.01));
   return round2(Math.max(0, wtp));
 }
 

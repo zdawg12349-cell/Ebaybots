@@ -33,6 +33,7 @@ export function emptySellForm(): SellForm {
     autoDecline: '',
     startPrice: '',
     reserve: '',
+    buyNow: '',
     durationMin: 10,
     freeShipping: true,
     shippingCost: '',
@@ -75,6 +76,14 @@ export function validateSellForm(f: SellForm): SellErrors {
     if (f.reserve) {
       const rv = num(f.reserve);
       if (!(rv > sp)) e.reserve = 'Reserve must be higher than the starting bid';
+    }
+    if (f.buyNow) {
+      // like the real rule: Buy It Now on an auction must be at least 30% over the starting bid
+      const bn = num(f.buyNow);
+      const min = Math.ceil(sp * 1.3 * 100) / 100;
+      if (!(bn >= min)) e.buyNow = `Buy It Now must be at least 30% above the starting bid (${money(min)} or more)`;
+      else if (f.reserve && !(bn > num(f.reserve))) e.buyNow = 'Buy It Now must be higher than your reserve';
+      else if (bn > 250000) e.buyNow = 'That’s above the maximum price';
     }
     if (!AUCTION_DURATIONS.includes(f.durationMin)) e.durationMin = 'Pick a duration';
   }
@@ -143,6 +152,7 @@ export function createListing(f: SellForm, draftId?: string): { ok: boolean; id?
       price,
       wasPrice: 0,
       reserve: !isBin && f.reserve ? round2(num(f.reserve)) : 0,
+      buyNow: !isBin && f.buyNow ? round2(num(f.buyNow)) : 0,
       shipping: f.freeShipping ? 0 : round2(num(f.shippingCost)),
       speed: 'standard',
       handlingMin: f.handlingMin,

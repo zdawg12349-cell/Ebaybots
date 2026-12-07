@@ -309,6 +309,16 @@ export function makeListing(slot: number, gen: number): Listing {
     }
   }
 
+  // ── Buy It Now on an auction: some sellers add one. It stays until the first bid, sits at least
+  // 30% over the starting bid (and over any reserve), and costs a bit more than the item is worth.
+  // Its own hash again, so nothing else about the listing changes.
+  let buyNow = 0;
+  if (format === 'auction' && !isScam && rand01(WORLD_SEED, slot, gen, 0xb17a) < 0.22) {
+    const want = Math.max(price * 1.3, reserve * 1.04, fair * (1.03 + rand01(WORLD_SEED, slot, gen, 0xb17b) * 0.3));
+    buyNow = want < 100 ? Math.ceil(want) - 0.01 : Math.ceil(want / 5) * 5 - 0.01;
+    if (buyNow < price * 1.3) buyNow = round2(Math.ceil(price * 130) / 100);
+  }
+
   // ── Logistics
   const freeP = p === 'premium' ? 0.82 : p === 'scammer' ? 0.75 : p === 'flipper' ? 0.6 : 0.42;
   const free = r.chance(freeP);
@@ -368,6 +378,7 @@ export function makeListing(slot: number, gen: number): Listing {
     price,
     wasPrice,
     reserve,
+    buyNow,
     shipping,
     speed,
     handlingMin,

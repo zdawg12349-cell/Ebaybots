@@ -17,10 +17,16 @@ export interface FeeBreakdown {
   net: number;
 }
 
-/** Final value fee is charged on the total amount (item + shipping), like the real thing. */
-export function sellerFees(price: number, shipping: number, promoRate: number): FeeBreakdown {
+/** Top Rated Plus listings pay this much less final value fee. */
+export const TRP_DISCOUNT = 0.1;
+
+/**
+ * Final value fee is charged on the total amount (item + shipping), like the real thing.
+ * `fvfDiscount` is the Top Rated Plus discount (0.1 = 10% off the fee) when it applies.
+ */
+export function sellerFees(price: number, shipping: number, promoRate: number, fvfDiscount = 0): FeeBreakdown {
   const gross = round2(price + shipping);
-  const fvf = round2(gross * FVF_RATE);
+  const fvf = round2(gross * FVF_RATE * (1 - fvfDiscount));
   const promo = round2(price * (promoRate / 100));
   return { gross, fvf, promo, net: round2(gross - fvf - promo) };
 }

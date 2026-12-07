@@ -3,7 +3,8 @@ import { BadgePercent } from 'lucide-react';
 import { getItem } from '../../catalog';
 import { TOP_CATEGORIES } from '../../catalog/taxonomy';
 import { pickListings } from '../../search/query';
-import { dealOf, type Deal } from '../../pricing/deals';
+import { dealOf, DEAL_LIMIT, type Deal } from '../../pricing/deals';
+import { stockOf } from '../../sim/actions';
 import type { Listing } from '../../sim/types';
 import { simNow } from '../../store/game';
 import { ListingCard } from '../components/ListingCard';
@@ -36,6 +37,9 @@ export default function DealsPage() {
           <BadgePercent size={32} /> Daily Deals
         </h1>
         <p className="mt-1 text-white/90">Sales from trusted sellers, and listings priced at least 15% under recent sold prices. Refreshed every hour.</p>
+        <p className="mt-1 text-sm text-white/80">
+          Sales have limited stock and a limit of {DEAL_LIMIT} per buyer. Everyone sees these prices, so shoppers won’t pay much more for the same item elsewhere until a deal is over.
+        </p>
       </div>
       <div className="scrollbar-none flex gap-2 overflow-x-auto">
         <button className={cx('chip shrink-0', cat === 'all' && 'chip-on')} onClick={() => setCat('all')}>
@@ -54,10 +58,21 @@ export default function DealsPage() {
               {Math.round(deal.off * 100)}% {deal.kind === 'sale' ? 'off' : 'under market'}
             </span>
             <ListingCard L={L} />
+            <StockLine L={L} />
           </div>
         ))}
       </div>
       {deals.length === 0 && <p className="py-10 text-center text-fg-3">No deals in this category right now. Check back soon.</p>}
+    </div>
+  );
+}
+
+function StockLine({ L }: { L: Listing }) {
+  const s = stockOf(L);
+  if (!s) return null;
+  return (
+    <div className="mt-1 text-xs text-fg-2">
+      <span className={cx('font-semibold', s.left <= 3 && 'text-bb-red')}>{s.left <= 3 ? `Only ${s.left} left` : `${s.left} left`}</span> · {s.qty - s.left} sold
     </div>
   );
 }

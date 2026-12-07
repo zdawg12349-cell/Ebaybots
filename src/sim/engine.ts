@@ -1,7 +1,8 @@
 import { getItem } from '../catalog';
 import { getBot } from '../bots/botGen';
 import { Rng, hashInts, hashStr, WORLD_SEED } from '../lib/rng';
-import { MIN, round2 } from '../pricing/market';
+import { MIN, round2, fairValue } from '../pricing/market';
+import { isSaleEvent } from '../pricing/deals';
 import { useGame, simNow, notify, hydrateGame, money } from '../store/game';
 import { useClock } from '../store/clock';
 import { hydrateLive, recordSales, pruneLive } from '../store/live';
@@ -18,6 +19,7 @@ import { processMyListings, processSales, processBotOffers, playerWasAway } from
 import { processCases } from '../returns/cases';
 import { checkAchievements } from '../economy/economy';
 import { repairSave } from '../store/repair';
+import { scheduleSecondChance, processSecondChance } from './secondChance';
 
 /*
  * The heartbeat. Every 500 ms the UI clock ticks; every second the bot world advances
@@ -92,6 +94,7 @@ function catchUp(now: number): void {
   processBotOffers(now);
   processAuctions(now, away);
   processOffers(now);
+  processSecondChance(now);
   processThreads(now);
   processReports(now);
   processCases(now);
@@ -233,6 +236,7 @@ function processAuctions(now: number, quiet: boolean): void {
         notify('won', `🎉 You won! ${money(s.price)}`, `${L.title}. Pay now to get it shipped.`, '/cart');
       } else {
         notify('lost', s.highBidder === ME && !s.reserveMet ? 'Reserve not met' : 'You were outbid', `${L.title} ended at ${money(s.price)}.`, `/itm/${L.id}`, { toast: !quiet });
+        scheduleSecondChance(L, { price: s.price, highBidder: s.highBidder, reserveMet: s.reserveMet, myMax: Math.max(s.myMax, ...a.bids.map((b) => b.max)) });
       }
       continue;
     }
@@ -362,7 +366,8 @@ function processWatchlist(now: number): void {
       notify('ending', '⏱ A watched item is ending soon', `${L.title} · ${money(currentPrice(L, now))}`, `/itm/${L.id}`);
     }
     // bot sellers sometimes send an "offer to watchers"
-    if (!w.notifiedDrop && L.format === 'bin' && L.acceptsOffers) {
+    // (not on items already on sale: a discount on top of a Daily Deal would undercut the market)
+    if (!w.notifiedDrop && L.format === 'bin' && L.acceptsOffers && !isSaleEvent(L)) {
       const r = new Rng(hashInts(WORLD_SEED, hashStr(L.id), 0x0ff2));
       const after = w.addedAt + r.float(1, 5) * MIN;
       if (now < after) continue;
@@ -373,8 +378,10 @@ function processWatchlist(now: number): void {
         if (x) x.notifiedDrop = true;
       });
       if (!sends) continue;
-      const price = Math.max(L.floor, Math.round(L.price * (1 - pct) * 100) / 100);
-      if (price >= L.price) continue;
+      // sellers know what these sell for: they won't go under ~90% of the going rate all-in
+      const going = fairValue(getItem(L.itemId), L.condition, now) * 0.9 - L.shipping;
+      const price = Math.max(L.floor, going, Math.round(L.price * (1 - pct) * 100) / 100);
+      if (price >= L.price * 0.98) continue;
       const b = getBot(L.sellerId)!;
       useGame.setState((g) => {
         g.counters.id += 1;
@@ -393,7 +400,12 @@ function processWatchlist(now: number): void {
           reply: 'Thanks for watching! Here’s a special price just for you.',
         });
       });
-      notify('price_drop', `💸 ${b.handle} sent you an offer: ${Math.round(pct * 100)}% off`, `${L.title} — now ${money(price)} (was ${money(L.price)}). Expires in 15 min.`, `/itm/${L.id}`);
+      notify(
+        'price_drop',
+        `💸 ${b.handle} sent you an offer: ${Math.round((1 - price / L.price) * 100)}% off`,
+        `${L.title} — now ${money(price)} (was ${money(L.price)}). Expires in 15 min.`,
+        `/itm/${L.id}`,
+      );
     }
   }
 }

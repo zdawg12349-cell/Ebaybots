@@ -42,6 +42,8 @@ export interface Listing {
   /** the seller's usual price while this fixed-price listing is on sale (0 = not on sale) */
   wasPrice: number;
   reserve: number;
+  /** auctions only: a Buy It Now price, open until the first bid (0 or missing = none) */
+  buyNow?: number;
   shipping: number;
   speed: 'standard' | 'expedited';
   /** sim-minutes the seller takes to ship */

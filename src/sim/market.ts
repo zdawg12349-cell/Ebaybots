@@ -38,6 +38,13 @@ export function isActive(L: Listing, now = simNow()): boolean {
   return world().isActive(L, now);
 }
 
+/** An auction's Buy It Now price while it's still open (no bids yet), else null. */
+export function buyNowPrice(L: Listing, now = simNow()): number | null {
+  if (L.format !== 'auction' || !(L.buyNow && L.buyNow > 0) || !isActive(L, now)) return null;
+  if (isUserListing(L)) return L.bids.length ? null : L.buyNow;
+  return auctionFor(L, now).bidCount > 0 ? null : L.buyNow;
+}
+
 export function myBidsFor(listingId: string) {
   return useGame.getState().auctions.find((a) => a.listingId === listingId)?.bids ?? [];
 }
@@ -136,6 +143,19 @@ export function mySellerLevel(): 'new' | 'below' | 'above' | 'top' {
   const gross = s.sales.reduce((a, x) => a + (x.status === 'cancelled' || x.status === 'returned' ? 0 : x.price), 0);
   if (completed >= 10 && gross >= 1000 && defects / total <= 0.05 && neg === 0) return 'top';
   return 'above';
+}
+
+/** Top Rated Plus: handling at most this many (sim) minutes. */
+export const TRP_HANDLING = 2;
+
+/**
+ * Top Rated Plus: a listing from a Top Rated seller that offers 30-day returns and ships fast.
+ * It gets a badge, a little more buyer trust and, for the player, 10% off the final value fee.
+ */
+export function isTopRatedPlus(L: Pick<Listing, 'kind' | 'sellerId' | 'returns' | 'handlingMin'>): boolean {
+  if (L.returns !== '30d' || L.handlingMin > TRP_HANDLING) return false;
+  if (L.kind === 'user') return mySellerLevel() === 'top';
+  return getBot(L.sellerId)?.sellerLevel === 'top';
 }
 
 export function distanceFromHome(c: Pick<City, 'lat' | 'lon'>): number {

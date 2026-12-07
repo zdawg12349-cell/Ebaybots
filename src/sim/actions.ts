@@ -4,9 +4,10 @@ import { useGame, simNow, nextId, notify, toast, money } from '../store/game';
 import type { SearchFilters, Thread } from '../store/types';
 import { MIN, DAY, round2 } from '../pricing/market';
 import { Rng, hashInts, hashStr, WORLD_SEED } from '../lib/rng';
-import { auctionFor, currentPrice, getListing, isActive, isUserListing, world } from './market';
+import { auctionFor, buyNowPrice, currentPrice, getListing, isActive, isUserListing, world } from './market';
 import { minNextBid, ME } from './auction';
 import type { Listing } from './types';
+import { dealStock, isSaleEvent, DEAL_LIMIT, type DealStock } from '../pricing/deals';
 
 /* ───────────────────────── browsing ───────────────────────── */
 
@@ -81,16 +82,52 @@ export function expireUnpaid(now: number): void {
     notify(
       'system',
       'Unpaid item cancelled',
-      `${L?.title ?? 'An item'}: the ${c.reason === 'auction' ? 'auction you won' : 'offer the seller accepted'} wasn’t paid within 2 days, so the seller cancelled it.`,
+      `${L?.title ?? 'An item'}: the ${c.reason === 'auction' ? 'auction you won' : c.reason === 'buynow' ? 'item you chose to Buy It Now' : 'offer the seller accepted'} wasn’t paid within 2 days, so the seller cancelled it.`,
       '/cart',
     );
   }
 }
 
-export function addToCart(L: Listing, lock?: { price: number; reason: 'offer' | 'auction' }): { ok: boolean; error?: string } {
+/**
+ * Take an auction's Buy It Now price. The auction ends for everyone else at once, and the
+ * item waits in the cart at that price.
+ */
+export function buyAuctionNow(L: Listing): { ok: boolean; error?: string } {
+  if (L.sellerId === ME) return { ok: false, error: 'You can’t buy your own listing.' };
+  const p = buyNowPrice(L);
+  if (p === null) return { ok: false, error: 'Buy It Now is gone: the auction has bids now.' };
+  reserveForMe(L);
+  return addToCart(L, { price: p, reason: 'buynow' });
+}
+
+/** How many units of this listing the player has bought (seller-run sales have several). */
+export function myUnits(listingId: string): number {
+  return useGame.getState().purchases.filter((p) => p.listingId === listingId).length;
+}
+
+/** Stock of a seller-run sale, counting what the player already bought; null for single items. */
+export function stockOf(L: Listing, now = simNow()): DealStock | null {
+  return isSaleEvent(L) ? dealStock(L, now, myUnits(L.id)) : null;
+}
+
+/** Why the player can't buy (another unit of) this listing right now, or null. */
+export function buyBlocker(L: Listing, now = simNow()): string | null {
+  const stock = stockOf(L, now);
+  if (stock) {
+    if (stock.left <= 0) return 'This deal is sold out.';
+    if (stock.canBuy <= 0) return `Limit ${DEAL_LIMIT} per buyer: you’ve already bought ${stock.mine} of these.`;
+    return null;
+  }
+  if (myUnits(L.id) > 0) return 'You already bought this item.';
+  return null;
+}
+
+export function addToCart(L: Listing, lock?: { price: number; reason: 'offer' | 'auction' | 'buynow' }): { ok: boolean; error?: string } {
   if (L.sellerId === ME) return { ok: false, error: 'You can’t buy your own listing.' };
   if (!lock && !isActive(L)) return { ok: false, error: 'This listing has ended.' };
   if (!lock && L.format === 'auction') return { ok: false, error: 'Auctions can’t be added to the cart — place a bid instead.' };
+  const blocked = lock ? null : buyBlocker(L);
+  if (blocked) return { ok: false, error: blocked };
   const t = simNow();
   useGame.setState((s) => {
     const ex = s.cart.find((c) => c.listingId === L.id);
@@ -128,7 +165,7 @@ export interface CartRow {
   locked: boolean;
   available: boolean;
   saved: boolean;
-  reason?: 'offer' | 'auction';
+  reason?: 'offer' | 'auction' | 'buynow';
   payBy?: number;
 }
 
@@ -212,6 +249,7 @@ function replyDelay(botId: string, seq: number, scale = 1): number {
 export function makeOffer(L: Listing, amount: number, message: string): { ok: boolean; error?: string } {
   const now = simNow();
   if (!L.acceptsOffers || L.format !== 'bin') return { ok: false, error: 'This seller isn’t accepting offers.' };
+  if (isSaleEvent(L)) return { ok: false, error: 'This item is on sale, so the seller isn’t taking offers on it.' };
   if (!isActive(L, now)) return { ok: false, error: 'This listing has ended.' };
   if (L.sellerId === ME) return { ok: false, error: 'You can’t make an offer on your own listing.' };
   amount = round2(amount);

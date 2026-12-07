@@ -126,7 +126,8 @@ function Line({ r }: { r: CartRow }) {
         <div className="text-xs text-fg-3">{CONDITION_SHORT[L.condition]}</div>
         {r.locked && (
           <div className="inline-flex items-center gap-1 rounded-md bg-green-50 px-1.5 py-0.5 text-xs font-semibold text-bb-green dark:bg-green-500/10">
-            <Lock size={11} /> {r.reason === 'auction' ? 'You won this auction' : 'Accepted offer'} — price locked{r.payBy ? `, pay within ${timeLeft(r.payBy - simNow())}` : ''}
+            <Lock size={11} /> {r.reason === 'auction' ? 'You won this auction' : r.reason === 'buynow' ? 'Buy It Now on an auction' : 'Accepted offer'} — price locked
+            {r.payBy ? `, pay within ${timeLeft(r.payBy - simNow())}` : ''}
           </div>
         )}
         {!r.available && (

@@ -9,7 +9,7 @@ import type { Address, Purchase, Place, SavedCheckout } from '../store/types';
 import { recordSales } from '../store/live';
 import { dropSafetyCopy } from '../lib/persist';
 import { getListing, isActive, isUserListing, sellerOf } from '../sim/market';
-import { reserveForMe, botMessage } from '../sim/actions';
+import { reserveForMe, botMessage, buyBlocker, stockOf } from '../sim/actions';
 import { ME } from '../sim/auction';
 
 /*
@@ -229,6 +229,8 @@ export function placeOrder(lines: CheckoutLine[], address: Address, cardLast4: s
     const locked = st.cart.find((c) => c.listingId === L.id)?.lockedPrice !== undefined;
     if (!locked && !isActive(L, now)) return { ok: false, error: `“${L.title}” is no longer available.` };
     if (L.sellerId === ME) return { ok: false, error: 'You can’t buy your own listing.' };
+    const blocked = locked ? null : buyBlocker(L, now);
+    if (blocked) return { ok: false, error: `“${L.title}”: ${blocked}` };
   }
   const totals = computeTotals(lines, useBotBucks);
   if (totals.charge > st.wallet + 1e-6) return { ok: false, error: `Insufficient BotBay balance. You need ${money(totals.charge)} but have ${money(st.wallet)}. Sell something first!` };
@@ -248,7 +250,8 @@ export function placeOrder(lines: CheckoutLine[], address: Address, cardLast4: s
     const seller = sellerOf(L);
     const from = placeOf(seller);
     const auth = needsAuthentication(L.itemId, ln.price);
-    const via: Purchase['via'] = st.cart.find((c) => c.listingId === L.id)?.reason ?? 'bin';
+    const reason = st.cart.find((c) => c.listingId === L.id)?.reason;
+    const via: Purchase['via'] = reason === 'offer' || reason === 'auction' ? reason : 'bin';
     const pid = `p${orderSeq}_${purchases.length + 1}`;
     const plan = planShipment({
       seed: pid + L.id,
@@ -293,7 +296,9 @@ export function placeOrder(lines: CheckoutLine[], address: Address, cardLast4: s
       vague: L.vague,
     });
     live.push({ itemId: L.itemId, ev: { t: now, price: ln.price, cond: L.condition, src: 'me' } });
-    reserveForMe(L);
+    // a seller-run sale stays up for other buyers until its last unit goes
+    const stock = stockOf(L, now);
+    if (!stock || stock.left <= 1) reserveForMe(L);
   }
 
   // BotBucks per line: 2% earned on the item price, and this line's share of any BotBucks spent

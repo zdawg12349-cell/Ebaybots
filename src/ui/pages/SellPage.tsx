@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Boxes, Tag, Sparkles, AlertTriangle, Plus, X, Gavel, ShoppingCart, Truck, RotateCcw, Megaphone, Save, Trash2, CheckCircle2, Wand2, Info } from 'lucide-react';
+import { Boxes, Tag, Sparkles, AlertTriangle, Plus, X, Gavel, ShoppingCart, Truck, RotateCcw, Megaphone, Save, Trash2, CheckCircle2, Wand2, Info, BadgePercent, Award } from 'lucide-react';
 import { useGame, simNow, toast } from '../../store/game';
 import { getItem, getCategory, getSpecifics, CONDITIONS, CONDITION_LABEL, CONDITION_HELP, CONDITION_RANK, type Condition } from '../../catalog';
 import { suggestPrice } from '../../pricing/engine';
+import { dealOf } from '../../pricing/deals';
+import { conditionGroup } from '../../pricing/history';
+import { fairValue } from '../../pricing/market';
+import { dealPullFor } from '../../bots/brain';
+import { pickListings } from '../../search/query';
 import { postageCost } from '../../shipping/shipping';
-import { sellerFees, sellingLimits, FVF_RATE } from '../../economy/economy';
+import { sellerFees, sellingLimits, FVF_RATE, TRP_DISCOUNT } from '../../economy/economy';
+import { mySellerLevel, TRP_HANDLING } from '../../sim/market';
 import { emptySellForm, validateSellForm, createListing, saveDraft, deleteDraft, listableBlocker, AUCTION_DURATIONS, BIN_DURATION_DAYS, type SellErrors } from '../../sell/sell';
 import { PROMO_PLANS } from '../../sell/promote';
 import { sellFormFromInventory, fitTitle, scamLabel } from '../../inventory/inventory';
@@ -179,6 +185,14 @@ export default function SellPage() {
   const available = inventory.filter((i) => !i.soldAt && !(i.listingId && listings.find((l) => l.id === i.listingId)?.status === 'active'));
   const now = simNow();
   const sp = useMemo(() => (item && form?.condition ? suggestPrice(item, form.condition as Condition, now) : null), [item?.id, form?.condition]); // eslint-disable-line react-hooks/exhaustive-deps
+  const dealNote = useMemo(() => {
+    if (!item || !form?.condition) return null;
+    const c = form.condition as Condition;
+    const pull = dealPullFor(item.id, c, now);
+    if (pull === null) return null;
+    const live = pickListings((L) => L.itemId === item.id && conditionGroup(L.condition) === conditionGroup(c) && !!dealOf(L, now), 1).length > 0;
+    return { total: Math.round(pull * fairValue(item, c, now) * 100) / 100, live };
+  }, [item?.id, form?.condition, Math.floor(now / 60000)]); // eslint-disable-line react-hooks/exhaustive-deps
   const label = item ? postageCost(item, 1500) : 0;
 
   if (form === null)
@@ -281,7 +295,10 @@ export default function SellPage() {
   const overstated = cond && inv && CONDITION_RANK[cond] > CONDITION_RANK[inv.condition];
   const priceNum = form.format === 'bin' ? num(form.price) : num(form.startPrice);
   const shipNum = form.freeShipping ? 0 : num(form.shippingCost);
-  const fees = sellerFees(priceNum, shipNum, 0);
+  // Top Rated Plus: Top Rated sellers get 10% off the final value fee on fast-shipping listings with 30-day returns
+  const trpLevel = mySellerLevel() === 'top';
+  const trp = trpLevel && form.returns === '30d' && form.handlingMin <= TRP_HANDLING;
+  const fees = sellerFees(priceNum, shipNum, 0, trp ? TRP_DISCOUNT : 0);
   const net = fees.net - label;
   const lim = sellingLimits();
   const activeCount = listings.filter((l) => l.status === 'active').length;
@@ -609,6 +626,18 @@ export default function SellPage() {
                     <PriceInput id="sell-reserve" value={form.reserve} onChange={(v) => set('reserve', v)} error={!!errors.reserve} placeholder="Optional" />
                   </Field>
                 </div>
+                <Field
+                  label={
+                    <span className="inline-flex items-center gap-1">
+                      Buy It Now price <InfoTip text="Lets a buyer skip the bidding and buy at this price. It disappears as soon as someone bids. Must be at least 30% above the starting bid." />
+                    </span>
+                  }
+                  htmlFor="sell-buyNow"
+                  error={errors.buyNow}
+                  hint="Optional. Disappears after the first bid."
+                >
+                  <PriceInput id="sell-buyNow" value={form.buyNow ?? ''} onChange={(v) => set('buyNow', v)} error={!!errors.buyNow} placeholder="Optional" />
+                </Field>
                 <fieldset id="sell-durationMin">
                   <legend className="label">Duration (simulated time)</legend>
                   <div className="flex flex-wrap gap-2">
@@ -649,6 +678,16 @@ export default function SellPage() {
                     </button>
                   ))}
                 </div>
+                {dealNote && (
+                  <div role="note" aria-label="Daily Deals notice" className="mt-3 flex gap-2 rounded-xl bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">
+                    <BadgePercent size={16} className="shrink-0" />
+                    <span>
+                      {dealNote.live ? 'This item is on Daily Deals right now' : 'This item was just on Daily Deals'} for about <strong>{money(dealNote.total)}</strong> with shipping. Shoppers compare
+                      prices, so they won’t pay much more than that for yours{' '}
+                      {dealNote.live ? 'while the deal lasts, and prices take about a week to recover after it ends' : 'until prices recover over the next few days'}.
+                    </span>
+                  </div>
+                )}
                 <div className="mt-4">
                   <PriceChart item={item!} defaultCond={condFilterFor(cond as Condition)} listingPrice={priceNum || undefined} height={200} compact />
                 </div>
@@ -695,6 +734,32 @@ export default function SellPage() {
                 </div>
                 <p className="mt-1 text-xs text-fg-3">Ship within this time after a sale or your seller rating takes a hit.</p>
               </fieldset>
+              <div
+                role="note"
+                aria-label="Top Rated Plus"
+                className={cx('flex gap-2 rounded-xl p-3 text-xs', trp ? 'bg-bb-violet-50 text-bb-violet dark:bg-bb-violet/15 dark:text-violet-200' : 'bg-surface-2 text-fg-2')}
+              >
+                <Award size={15} className="shrink-0" />
+                <span>
+                  {trp ? (
+                    <>
+                      <strong>Top Rated Plus:</strong> this listing gets the badge, a little more trust from buyers and 10% off the final value fee.
+                    </>
+                  ) : trpLevel ? (
+                    <>
+                      <strong>Top Rated Plus:</strong> offer 30-day returns and handling of {TRP_HANDLING} min or less to get the badge and 10% off the final value fee.
+                    </>
+                  ) : (
+                    <>
+                      <strong>Top Rated Plus</strong> is for Top Rated sellers: listings with 30-day returns and handling of {TRP_HANDLING} min or less get a badge and 10% off the final value fee.{' '}
+                      <Link to="/sh/performance" className="link">
+                        See your progress
+                      </Link>
+                      .
+                    </>
+                  )}
+                </span>
+              </div>
               <p className="flex items-center gap-1.5 text-xs text-fg-3">
                 <Truck size={13} /> Estimated label cost: {money(label)} (bought when you ship).
               </p>
@@ -786,7 +851,7 @@ export default function SellPage() {
                 </div>
               )}
               <div className="flex justify-between text-fg-2">
-                <span>Final value fee ({Math.round(FVF_RATE * 100)}%)</span>
+                <span>Final value fee ({trp ? `${Math.round(FVF_RATE * 100 * (1 - TRP_DISCOUNT) * 10) / 10}%, Top Rated Plus` : `${Math.round(FVF_RATE * 100)}%`})</span>
                 <span className="tabular-nums">−{money(fees.fvf)}</span>
               </div>
               <div className="flex justify-between text-fg-2">
@@ -884,7 +949,7 @@ export default function SellPage() {
           </dl>
           <div className="rounded-2xl bg-surface-2 p-4 text-sm">
             <div className="flex justify-between">
-              <span className="text-fg-2">Final value fee ({Math.round(FVF_RATE * 100)}%)</span>
+              <span className="text-fg-2">Final value fee ({trp ? `${Math.round(FVF_RATE * 100 * (1 - TRP_DISCOUNT) * 10) / 10}%, Top Rated Plus` : `${Math.round(FVF_RATE * 100)}%`})</span>
               <span className="tabular-nums">−{money(fees.fvf)}</span>
             </div>
             <div className="flex justify-between">

@@ -388,6 +388,17 @@ export function TopRatedBadge({ small }: { small?: boolean }) {
   );
 }
 
+export function TopRatedPlusBadge({ small }: { small?: boolean }) {
+  return (
+    <span
+      className={cx('badge bg-bb-violet text-white dark:bg-violet-200 dark:text-violet-950', small && 'px-1 text-[10px]')}
+      title="Top Rated Plus: a Top Rated seller with fast handling and 30-day returns"
+    >
+      <Award size={small ? 11 : 12} /> Top Rated Plus
+    </span>
+  );
+}
+
 export function AuthBadge({ small }: { small?: boolean }) {
   return (
     <span

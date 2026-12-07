@@ -53,6 +53,7 @@ export function initialState(): GameState {
     feedback: [],
     questions: [],
     botOffers: [],
+    secondChance: [],
     reports: [],
     taken: [],
     checkout: { saved: null, verifiedEmails: [], askedToSave: false },

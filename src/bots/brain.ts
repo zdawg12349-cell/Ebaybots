@@ -2,16 +2,18 @@ import { getItem, CONDITION_RANK } from '../catalog';
 import type { Condition } from '../catalog/types';
 import { getBots, getBot, type Bot } from './botGen';
 import { Rng, hashInts, hashStr, WORLD_SEED, clamp } from '../lib/rng';
-import { MIN, DAY, round2 } from '../pricing/market';
+import { MIN, DAY, round2, fairValue } from '../pricing/market';
+import { conditionGroup } from '../pricing/history';
+import { dealPull, isSaleEvent, DEAL_ECHO } from '../pricing/deals';
 import { valueListing, willingnessToPay, type Valuation } from '../pricing/engine';
 import { useGame, simNow, addLedger, notify, money, gameSalt } from '../store/game';
 import type { Sale, BotOffer, Place } from '../store/types';
-import type { UserListing } from '../sim/types';
+import type { Listing, UserListing } from '../sim/types';
 import { replay, ME, looksFor } from '../sim/auction';
 import { promoReach, expirePromotions } from '../sell/promote';
 import { stepAuction, newSimState, type SimEnv, type SimState } from '../sim/auctionSim';
-import { world, mySellerView } from '../sim/market';
-import { sellerFees } from '../economy/economy';
+import { world, mySellerView, getListing, isUserListing, isTopRatedPlus } from '../sim/market';
+import { sellerFees, TRP_DISCOUNT } from '../economy/economy';
 import { recordSales } from '../store/live';
 import { botQuestion, botOfferMessage, offerResponseText, feedbackComment, botReplyToAnswer } from './templates';
 import { botMessage } from '../sim/actions';
@@ -30,19 +32,52 @@ const MAX_CATCHUP = 2 * DAY;
 
 /* ───────────────────────── helpers ───────────────────────── */
 
-let compCache: { at: number; map: Map<number, number> } | null = null;
-function competition(itemId: number, now: number): number {
-  if (!compCache || now - compCache.at > MIN) {
+let compCache: { at: number; map: Map<number, number>; pull: Map<string, number> } | null = null;
+function scanMarket(now: number) {
+  if (!compCache || now - compCache.at > MIN || now < compCache.at) {
     const map = new Map<number, number>();
+    const pull = new Map<string, number>();
+    const low = (L: Listing, r: number | null) => {
+      if (r === null) return;
+      const k = `${L.itemId}:${conditionGroup(L.condition)}`;
+      if (r < (pull.get(k) ?? Infinity)) pull.set(k, r);
+    };
     const w = world();
     for (let s = 0; s < SLOT_COUNT; s++) {
       const L = w.current[s];
-      if (!w.isActive(L, now)) continue;
-      map.set(L.itemId, (map.get(L.itemId) ?? 0) + 1);
+      if (w.isActive(L, now)) {
+        map.set(L.itemId, (map.get(L.itemId) ?? 0) + 1);
+        // a live Daily Deal sets the going rate for that item while it lasts
+        if (L.format === 'bin' && L.kind === 'bot' && !L.truth.scam) low(L, dealPull(L, now, true));
+      } else if (L.wasPrice > L.price && now >= L.start && isSaleEvent(L)) low(L, dealPull(L, now, false));
     }
-    compCache = { at: now, map };
+    // sales the player bought from: they may have bought the last unit, or the listing has rolled over
+    const st = useGame.getState();
+    const placed = new Map(st.orders.map((o) => [o.id, o.createdAt]));
+    for (const p of st.purchases) {
+      const t = placed.get(p.orderId) ?? 0;
+      if (now - t > DEAL_ECHO + 14 * DAY) continue;
+      const L = getListing(p.listingId);
+      if (!L || isUserListing(L) || !isSaleEvent(L)) continue;
+      const live = w.isActive(L, now);
+      low(L, dealPull(L, now, live, w.removed.has(L.id) ? Math.min(t, L.soldAt ?? L.end) : undefined));
+    }
+    compCache = { at: now, map, pull };
   }
-  return compCache.map.get(itemId) ?? 0;
+  return compCache;
+}
+
+function competition(itemId: number, now: number): number {
+  return scanMarket(now).map.get(itemId) ?? 0;
+}
+
+/**
+ * The lowest going rate a Daily Deal sets for this item and condition right now, as
+ * (price + shipping) / fair value, or null. Buyers compare: while the same item is on Daily
+ * Deals (and for a while after) they won't pay much more than that for anyone else's.
+ */
+export function dealPullFor(itemId: number, condition: Condition, now: number): number | null {
+  return scanMarket(now).pull.get(`${itemId}:${conditionGroup(condition)}`) ?? null;
 }
 
 const interestCache = new Map<string, Bot[]>();
@@ -59,7 +94,7 @@ function buyersFor(topId: string): Bot[] {
 export function valuationFor(L: UserListing, now: number): Valuation {
   const me = mySellerView();
   const item = getItem(L.itemId);
-  return valueListing({
+  const v = valueListing({
     item,
     condition: L.condition,
     title: L.title,
@@ -76,6 +111,21 @@ export function valuationFor(L: UserListing, now: number): Valuation {
     competition: competition(L.itemId, now),
     listedAt: L.start,
   });
+  if (isTopRatedPlus(L)) {
+    v.factors.push({ label: 'Top Rated Plus', mult: 1.02 });
+    v.value = round2(v.value * 1.02);
+  }
+  const pull = dealPullFor(L.itemId, L.condition, now);
+  if (pull !== null) {
+    // the same item is on Daily Deals: what shoppers would pay for it all-in, less this listing's shipping
+    const cap = round2(Math.max(0.5, pull * fairValue(item, L.condition, now) - L.shipping));
+    v.cap = cap;
+    if (v.value > cap) {
+      v.factors.push({ label: 'same item on Daily Deals for less', mult: round2(cap / v.value) });
+      v.value = cap;
+    }
+  }
+  return v;
 }
 
 function rngFor(L: UserListing, t: number, salt: number): Rng {
@@ -95,7 +145,7 @@ export function createSale(listingId: string, buyerId: string, price: number, vi
   const L = st.listings.find((l) => l.id === listingId);
   if (!L || L.status !== 'active') return null;
   const buyer = getBot(buyerId)!;
-  const fees = sellerFees(price, L.shipping, 0);
+  const fees = sellerFees(price, L.shipping, 0, isTopRatedPlus(L) ? TRP_DISCOUNT : 0);
   const inv = L.invId ? st.inventory.find((i) => i.id === L.invId) : null;
   const to: Place = {
     lat: buyer.city.lat,
@@ -494,6 +544,22 @@ export function userAuctionEnv(L: UserListing, v: Valuation, promo: number): Sim
 }
 
 function advanceAuction(L: UserListing, v: Valuation, from: number, to: number, promo: number): void {
+  // Buy It Now on an auction: until the first bid, a keen buyer can simply take it at that price
+  if (L.buyNow && L.buyNow > 0 && L.bids.length === 0) {
+    const item = getItem(L.itemId);
+    const pool = buyersFor(item.topId);
+    const r = rngFor(L, from, 0xb17);
+    const t = from + expDelay(r, (0.02 + item.demand * 0.2) * promo);
+    if (t <= to) {
+      for (let k = 0; k < 4; k++) {
+        const b = pool[Math.floor(r.next() * pool.length)];
+        if (willingnessToPay(b, v, r, b.interests.includes(item.topId)) >= L.buyNow + L.shipping * 0.5) {
+          createSale(L.id, b.id, L.buyNow, 'bin', t);
+          return;
+        }
+      }
+    }
+  }
   const st: SimState = L.sim ? structuredClone(L.sim) : newSimState(from);
   // time the auction wasn't being played (old saves, vacation) is skipped, not crammed in
   if (st.seg < from) {

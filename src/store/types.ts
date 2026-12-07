@@ -44,10 +44,24 @@ export interface CartLine {
   addedAt: number;
   /** price locked by an accepted offer or a won auction */
   lockedPrice?: number;
-  reason?: 'offer' | 'auction';
+  reason?: 'offer' | 'auction' | 'buynow';
   /** an accepted offer or a won auction must be paid by this time */
   payBy?: number;
   saved?: boolean;
+}
+
+/** A seller's offer to sell the player an auction item they didn't win, at their highest bid. */
+export interface SecondChanceOffer {
+  id: string;
+  listingId: string;
+  sellerId: string;
+  price: number;
+  /** when the seller sends it (shortly after the auction ends) */
+  sentAt: number;
+  expiresAt: number;
+  status: 'scheduled' | 'open' | 'accepted' | 'declined' | 'expired';
+  /** 'outbid': runner-up bid; 'reserve': top bid that didn't reach the reserve */
+  reason: 'outbid' | 'reserve';
 }
 
 export interface WatchEntry {
@@ -416,6 +430,8 @@ export interface SellForm {
   autoDecline: string;
   startPrice: string;
   reserve: string;
+  /** auctions: optional Buy It Now price */
+  buyNow?: string;
   durationMin: number;
   freeShipping: boolean;
   shippingCost: string;
@@ -477,6 +493,7 @@ export interface GameState {
   feedback: FeedbackEntry[];
   questions: Question[];
   botOffers: BotOffer[];
+  secondChance: SecondChanceOffer[];
   reports: Report[];
   /** listing ids that left the market because of the player (bought, removed by a report) */
   taken: string[];

@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Heart, ShoppingCart, HandCoins, Gavel, CheckCircle2, AlertTriangle, Trophy, Clock } from 'lucide-react';
 import type { Listing } from '../../../sim/types';
-import { auctionFor, isActive, listingOutcome } from '../../../sim/market';
+import { auctionFor, buyNowPrice, isActive, listingOutcome } from '../../../sim/market';
 import { minNextBid, ME } from '../../../sim/auction';
-import { addToCart, toggleWatch, placeBid, offersOn, offersLeft, acceptCounter, declineCounter, withdrawOffer } from '../../../sim/actions';
+import { addToCart, toggleWatch, placeBid, offersOn, offersLeft, acceptCounter, declineCounter, withdrawOffer, stockOf, buyAuctionNow, myUnits } from '../../../sim/actions';
+import { DEAL_LIMIT, isSaleEvent, type DealStock } from '../../../pricing/deals';
+import { acceptSecondChance, declineSecondChance } from '../../../sim/secondChance';
 import { useGame, toast } from '../../../store/game';
 import { useNow } from '../../../store/clock';
 import { bidIncrement } from '../../../pricing/market';
@@ -19,6 +21,7 @@ export function BuyBox({ L }: { L: Listing }) {
   const watching = useGame((s) => s.watchlist.some((w) => w.listingId === L.id));
   const cartLine = useGame((s) => s.cart.find((c) => c.listingId === L.id));
   const purchase = useGame((s) => s.purchases.find((p) => p.listingId === L.id));
+  const sco = useGame((s) => s.secondChance.find((o) => o.listingId === L.id && (o.status === 'open' || o.status === 'accepted')));
   useGame((s) => s.offers.length + s.auctions.length); // re-render on new offers/bids
   const offers = offersOn(L.id);
   const nav = useNavigate();
@@ -26,12 +29,18 @@ export function BuyBox({ L }: { L: Listing }) {
   const [counterTo, setCounterTo] = useState<number | undefined>();
   const [histOpen, setHistOpen] = useState(false);
 
-  if (purchase) {
+  const stock = active ? stockOf(L, now) : null;
+  if (purchase && !(stock && stock.canBuy > 0)) {
     return (
       <div className="card space-y-3 p-5">
         <div className="flex items-center gap-2 font-bold text-bb-green">
           <CheckCircle2 size={20} /> You bought this item for {money(purchase.price)}
         </div>
+        {isSaleEvent(L) && myUnits(L.id) >= DEAL_LIMIT && (
+          <p className="text-sm text-fg-2">
+            You bought {myUnits(L.id)}: that’s the limit of {DEAL_LIMIT} per buyer for this deal.
+          </p>
+        )}
         <Link to={`/order/${purchase.id}`} className="btn-primary w-full">
           View order & tracking
         </Link>
@@ -43,7 +52,14 @@ export function BuyBox({ L }: { L: Listing }) {
     return (
       <div className="card space-y-3 border-bb-green/40 bg-green-50/50 p-5 dark:bg-green-500/5">
         <div className="flex items-center gap-2 font-bold text-bb-green">
-          <Trophy size={20} /> {cartLine.reason === 'auction' ? 'You won this auction!' : 'Your offer was accepted!'}
+          <Trophy size={20} />{' '}
+          {cartLine.reason === 'auction'
+            ? 'You won this auction!'
+            : cartLine.reason === 'buynow'
+              ? 'It’s yours: you used Buy It Now'
+              : sco?.status === 'accepted'
+                ? 'Second Chance Offer accepted'
+                : 'Your offer was accepted!'}
         </div>
         <p className="text-sm text-fg-2">
           Pay <strong>{money(cartLine.lockedPrice)}</strong> + {L.shipping ? money(L.shipping) : 'free'} shipping to complete your purchase.
@@ -60,6 +76,8 @@ export function BuyBox({ L }: { L: Listing }) {
       <Heart size={16} className={cx(watching && 'fill-bb-red')} /> {watching ? 'Watching' : 'Add to Watchlist'}
     </button>
   );
+
+  if (sco?.status === 'open') return <SecondChanceBox L={L} id={sco.id} price={sco.price} expiresAt={sco.expiresAt} reason={sco.reason} />;
 
   if (!active) {
     const o = listingOutcome(L, now);
@@ -104,7 +122,8 @@ export function BuyBox({ L }: { L: Listing }) {
             </span>
           </div>
         )}
-        {L.acceptsOffers && <div className="text-sm text-fg-2">or Best Offer</div>}
+        {L.acceptsOffers && !stock && <div className="text-sm text-fg-2">or Best Offer</div>}
+        {stock && <DealStockBar stock={stock} />}
       </div>
       {latest && <OfferStatus o={latest} onCounter={(v) => (setCounterTo(v), setOfferOpen(true))} />}
       <div className="space-y-2.5">
@@ -127,7 +146,7 @@ export function BuyBox({ L }: { L: Listing }) {
             <ShoppingCart size={16} /> Add to cart
           </button>
         )}
-        {L.acceptsOffers && (
+        {L.acceptsOffers && !stock && (
           <button className="btn-secondary w-full" disabled={left <= 0 || latest?.status === 'pending'} onClick={() => (setCounterTo(undefined), setOfferOpen(true))}>
             <HandCoins size={16} /> {latest?.status === 'pending' ? 'Offer pending…' : left <= 0 ? 'No offers left' : 'Make offer'}
           </button>
@@ -135,6 +154,66 @@ export function BuyBox({ L }: { L: Listing }) {
         {watchBtn}
       </div>
       <OfferModal L={L} open={offerOpen} onClose={() => setOfferOpen(false)} counterTo={counterTo} />
+    </div>
+  );
+}
+
+/** A seller's Second Chance Offer on an auction the player didn't win. */
+function SecondChanceBox({ L, id, price, expiresAt, reason }: { L: Listing; id: string; price: number; expiresAt: number; reason: 'outbid' | 'reserve' }) {
+  const nav = useNavigate();
+  return (
+    <div className="card space-y-3 border-bb-violet/40 bg-bb-violet-50/60 p-5 dark:bg-bb-violet/10" role="region" aria-label="Second Chance Offer">
+      <div className="flex items-center gap-2 font-bold text-bb-violet dark:text-violet-200">
+        <Gavel size={20} /> Second Chance Offer
+      </div>
+      <p className="text-sm text-fg-2">
+        {reason === 'reserve' ? 'The auction ended below the seller’s reserve, but your bid came close.' : 'You didn’t win, but the seller has another one.'} They’ll sell it to you at your highest
+        bid:
+      </p>
+      <div className="text-3xl font-black tracking-tight">
+        {money(price)} <span className="text-base font-medium text-fg-3">+ {L.shipping ? money(L.shipping) : 'free'} shipping</span>
+      </div>
+      <div className="text-xs text-fg-3">
+        Expires in <Countdown end={expiresAt} compact />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button
+          className="btn-primary flex-1"
+          onClick={() => {
+            const r = acceptSecondChance(id);
+            if (!r.ok) return toast(r.error ?? 'Not available', undefined, 'error');
+            nav(`/checkout?buy=${L.id}`);
+          }}
+        >
+          Buy for {money(price)}
+        </button>
+        <button className="btn-secondary" onClick={() => declineSecondChance(id)}>
+          No thanks
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Units left in a seller-run sale, and the per-buyer limit. */
+function DealStockBar({ stock }: { stock: DealStock }) {
+  const soldPct = Math.round(((stock.qty - stock.left) / stock.qty) * 100);
+  return (
+    <div className="mt-2 space-y-1" aria-label="Deal stock">
+      <div className="h-1.5 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuenow={soldPct} aria-valuemin={0} aria-valuemax={100} aria-label={`${soldPct}% claimed`}>
+        <div className="h-full rounded-full bg-bb-red-600" style={{ width: `${soldPct}%` }} />
+      </div>
+      <div className="flex flex-wrap justify-between gap-x-3 text-xs text-fg-2">
+        <span>
+          <strong className={cx(stock.left <= 3 && 'text-bb-red')}>{stock.left <= 3 ? `Only ${stock.left} left` : `${stock.left} available`}</strong> · {stock.qty - stock.left} sold
+        </span>
+        <span>Limit {DEAL_LIMIT} per buyer</span>
+      </div>
+      {stock.mine > 0 && (
+        <div className="text-xs font-semibold text-bb-green">
+          You bought {stock.mine} · {stock.canBuy > 0 ? `you can buy ${stock.canBuy} more` : 'that’s your limit'}
+        </div>
+      )}
     </div>
   );
 }
@@ -197,6 +276,8 @@ function AuctionBox({ L, watchBtn, onHistory, histOpen, closeHist }: { L: Listin
   const [err, setErr] = useState('');
   const [confirm, setConfirm] = useState<number | null>(null);
   const inc = bidIncrement(a.price);
+  const bn = buyNowPrice(L, now);
+  const nav = useNavigate();
   const quick = a.highBidder === ME ? [] : [min, min + inc, min + inc * 3].map((v) => Math.round(v * 100) / 100);
   const review = (v: number) => {
     if (!Number.isFinite(v) || v <= 0) return setErr('Enter a valid bid.');
@@ -231,6 +312,25 @@ function AuctionBox({ L, watchBtn, onHistory, histOpen, closeHist }: { L: Listin
           <div className="text-[11px] text-fg-3">Ends {dateTime(L.end)}</div>
         </div>
       </div>
+      {bn !== null && a.highBidder !== ME && (
+        <div className="space-y-2 rounded-xl border-2 border-bb-teal/40 p-3" role="region" aria-label="Buy It Now">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-sm font-semibold">Or skip the bidding</span>
+            <span className="text-xl font-black tabular-nums">{money(bn)}</span>
+          </div>
+          <button
+            className="btn-primary w-full"
+            onClick={() => {
+              const r = buyAuctionNow(L);
+              if (!r.ok) return toast(r.error ?? 'Not available', undefined, 'error');
+              nav(`/checkout?buy=${L.id}`);
+            }}
+          >
+            <ShoppingCart size={16} /> Buy It Now
+          </button>
+          <p className="text-[11px] text-fg-3">Available until the first bid. Buying ends the auction straight away.</p>
+        </div>
+      )}
       {left < 60000 && left > 0 && <div className="rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-bb-red dark:bg-red-500/10">Final seconds — snipers strike now!</div>}
       {a.myStatus === 'winning' && (
         <div className="flex items-start gap-2 rounded-xl bg-green-50 p-3 text-sm text-bb-green dark:bg-green-500/10">

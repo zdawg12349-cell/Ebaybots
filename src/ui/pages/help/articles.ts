@@ -1,4 +1,6 @@
-import { FVF_RATE, SELLING_LIMITS, ACHIEVEMENTS } from '../../../economy/economy';
+import { FVF_RATE, SELLING_LIMITS, ACHIEVEMENTS, TRP_DISCOUNT } from '../../../economy/economy';
+import { TRP_HANDLING } from '../../../sim/market';
+import { DEAL_LIMIT, DEAL_ECHO } from '../../../pricing/deals';
 import { AUTH_THRESHOLD, TEST_CARD } from '../../../checkout/checkout';
 import { MAX_OFFER_ROUNDS } from '../../../sim/actions';
 import { bidIncrement } from '../../../pricing/market';
@@ -98,7 +100,26 @@ export const ARTICLES: HelpArticle[] = [
     group: 'Buying',
     icon: 'ShoppingBag',
     summary: 'Find items, compare listings, buy instantly or haggle, and keep track of everything you’re interested in.',
-    keywords: ['buy', 'purchase', 'search', 'filter', 'watchlist', 'cart', 'buy it now', 'saved search', 'sold', 'price history', 'compare', 'seller', 'feedback'],
+    keywords: [
+      'buy',
+      'purchase',
+      'search',
+      'filter',
+      'watchlist',
+      'cart',
+      'buy it now',
+      'saved search',
+      'sold',
+      'price history',
+      'compare',
+      'seller',
+      'feedback',
+      'daily deals',
+      'deal',
+      'sale',
+      'limit',
+      'stock',
+    ],
     sections: [
       {
         h: 'Finding things',
@@ -142,6 +163,17 @@ export const ARTICLES: HelpArticle[] = [
         ],
       },
       {
+        h: 'Daily Deals',
+        blocks: [
+          {
+            p: `[Daily Deals](/deals) collects sales from trusted sellers and listings priced well under recent sold prices. A sale has **limited stock** (the listing shows how many are left and how many sold) and a **limit of ${DEAL_LIMIT} per buyer**. Buying one doesn’t take the deal away from everyone else, and sale items don’t take offers.`,
+          },
+          {
+            p: `Everyone sees those prices, so shoppers won’t pay much more than a deal’s price for the same item anywhere else, yours included, while the deal is on. After it ends, prices for that item take about ${Math.round(DEAL_ECHO / 86_400_000)} days to recover. Deals are great for buying things you want, not for quick flips: the Sell page warns you when an item you’re listing is on Daily Deals.`,
+          },
+        ],
+      },
+      {
         h: 'Keeping track',
         blocks: [
           {
@@ -163,7 +195,24 @@ export const ARTICLES: HelpArticle[] = [
     group: 'Buying',
     icon: 'Gavel',
     summary: 'How automatic (proxy) bidding works, bid increments, sniping, reserves and what happens when you win.',
-    keywords: ['bid', 'auction', 'proxy', 'automatic bidding', 'increment', 'snipe', 'sniper', 'outbid', 'reserve', 'max bid', 'winning', 'won'],
+    keywords: [
+      'bid',
+      'auction',
+      'proxy',
+      'automatic bidding',
+      'increment',
+      'snipe',
+      'sniper',
+      'outbid',
+      'reserve',
+      'max bid',
+      'winning',
+      'won',
+      'second chance',
+      'second chance offer',
+      'buy it now',
+      'lost',
+    ],
     sections: [
       {
         h: 'Automatic bidding (proxy bids)',
@@ -215,6 +264,32 @@ export const ARTICLES: HelpArticle[] = [
             p: 'Winning auctions land in your [cart](/cart) locked at your winning price. Check out to pay. Auctions on BotBay last anywhere from 3 minutes to 3 days of game time, and lots of them end while you play.',
           },
           { note: 'A bid is a promise to buy. You can’t retract bids in BotBay, so bid only what you’re happy to pay.', tone: 'warn' },
+        ],
+      },
+      {
+        h: 'Buy It Now on auctions',
+        blocks: [
+          {
+            p: 'Some auctions also show a **Buy It Now** price (“or Buy It Now” on the card). Until someone bids, you can skip the bidding and buy it at that price: the auction ends for everyone at once and the item waits in your cart. The option disappears with the **first bid**, yours included.',
+          },
+          {
+            p: 'You can add one to your own auctions too. It has to be at least **30% above the starting bid** (and above any reserve). Bots who want the item badly enough may take it before anyone bids.',
+          },
+        ],
+      },
+      {
+        h: 'Second Chance Offers',
+        blocks: [
+          {
+            p: 'Didn’t win? Sometimes the seller has another one, or the winner doesn’t pay, so they send a **Second Chance Offer**: the item at **your own highest bid**. It’s only sent to a bid that came close (within 10% of the winning price, or close to a reserve that wasn’t met), never by scam sellers, and it arrives a little after the auction ends.',
+          },
+          {
+            ul: [
+              'You get a notification and a message from the seller. Open the listing to buy it or say no thanks.',
+              'It’s good for **24 hours** of game time. Once you accept, pay within 2 days like a won auction.',
+              'Open offers also show on [My BotBay › Bids & offers](/my/bids).',
+            ],
+          },
         ],
       },
     ],
@@ -707,7 +782,11 @@ export const ARTICLES: HelpArticle[] = [
               head: ['Fee', 'Amount', 'When'],
               rows: [
                 ['Insertion fee', 'Free', 'Listing never costs anything'],
-                ['Final value fee', `${FVF} of the total sale (item price + shipping charged)`, 'Only when it sells'],
+                [
+                  'Final value fee',
+                  `${FVF} of the total sale (item price + shipping charged), ${Math.round(TRP_DISCOUNT * 100)}% less on [Top Rated Plus](/help/seller-levels) listings`,
+                  'Only when it sells',
+                ],
                 ['Promotion package (optional)', PROMO_PLANS.map((p) => money(p.price)).join(', '), 'Paid once, when you buy it. Nothing extra when it sells'],
                 ['Shipping label', 'Based on package size and distance', 'When you ship'],
               ],
@@ -783,7 +862,7 @@ export const ARTICLES: HelpArticle[] = [
     group: 'Selling',
     icon: 'Award',
     summary: 'New sellers start small. Ship on time and describe items honestly to reach Top Rated.',
-    keywords: ['seller level', 'top rated', 'limit', 'limits', 'standard', 'below standard', 'defect', 'performance', 'late shipment'],
+    keywords: ['seller level', 'top rated', 'top rated plus', 'fee discount', 'limit', 'limits', 'standard', 'below standard', 'defect', 'performance', 'late shipment'],
     sections: [
       {
         h: 'Levels and limits',
@@ -799,6 +878,15 @@ export const ARTICLES: HelpArticle[] = [
             p: '**Late or cancelled shipments** and **return requests opened against you** count as defects. Track your numbers and see what you need for the next level on [Seller Hub › Performance](/sh/performance).',
           },
           { note: 'Top Rated listings get a badge, and buyers (bots included) trust them more.', tone: 'good' },
+        ],
+      },
+      {
+        h: 'Top Rated Plus',
+        blocks: [
+          {
+            p: `Once you’re Top Rated, every listing that offers **30-day returns** and ships within **${TRP_HANDLING} minutes** is **Top Rated Plus**. It gets the Top Rated Plus badge, buyers trust it a little more, and you pay **${Math.round(TRP_DISCOUNT * 100)}% less final value fee** when it sells (${Math.round(FVF_RATE * 1000 * (1 - TRP_DISCOUNT)) / 10}% instead of ${Math.round(FVF_RATE * 100)}%).`,
+          },
+          { p: 'The Sell page shows whether a listing qualifies and the fee you’d pay. [Seller Hub › Performance](/sh/performance) shows how many of your listings qualify and what you’ve saved.' },
         ],
       },
     ],

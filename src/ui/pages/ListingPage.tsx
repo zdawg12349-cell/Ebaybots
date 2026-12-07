@@ -5,7 +5,7 @@ import { getItem, getCategory, getSpecifics, CONDITION_LABEL, CONDITION_HELP } f
 import { getBot, accountAgeDays } from '../../bots/botGen';
 import { describeListing, conditionNote } from '../../bots/templates';
 import { feedbackSummary, botFeedback } from '../../bots/profile';
-import { getListing, sellerOf, watcherCount, viewCount, isActive, shippingEstimateMin, distanceFromHome, currentPrice, isUserListing } from '../../sim/market';
+import { getListing, sellerOf, watcherCount, viewCount, isActive, shippingEstimateMin, distanceFromHome, currentPrice, isUserListing, isTopRatedPlus } from '../../sim/market';
 import { recordView, toggleSaveSeller, hasReported } from '../../sim/actions';
 import { pickListings } from '../../search/query';
 import { useShallow } from 'zustand/react/shallow';
@@ -17,7 +17,7 @@ import type { Listing } from '../../sim/types';
 import { Gallery } from '../components/Gallery';
 import { PriceChart, condFilterFor } from '../components/PriceChart';
 import { Rail } from '../components/Rail';
-import { Breadcrumbs, TopRatedBadge, InfoTip, Stars, EmptyState } from '../components/ui';
+import { Breadcrumbs, TopRatedBadge, TopRatedPlusBadge, InfoTip, Stars, EmptyState } from '../components/ui';
 import { BotAvatar, MyAvatar } from '../components/Avatar';
 import { ContactModal } from '../components/ContactModal';
 import { BuyBox } from './listing/BuyBox';
@@ -234,7 +234,7 @@ function ListingView({ L }: { L: Listing }) {
                   · {seller.positivePct}% positive
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-fg-3">
-                  {seller.level === 'top' && <TopRatedBadge small />}
+                  {isTopRatedPlus(L) ? <TopRatedPlusBadge small /> : seller.level === 'top' && <TopRatedBadge small />}
                   <span>Joined {memberSince(seller.joinDate)}</span>
                   {bot && accountAgeDays(bot, now) < 30 && <span className="font-semibold text-bb-orange">New member</span>}
                 </div>

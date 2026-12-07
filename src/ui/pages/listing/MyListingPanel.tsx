@@ -37,6 +37,9 @@ export function MyListingPanel({ L }: { L: UserListing }) {
               {a.bidCount} bids{L.reserve > 0 && (a.reserveMet ? ' · reserve met' : ' · reserve not met')}
             </div>
           )}
+          {a && L.buyNow ? (
+            <div className="text-sm text-fg-2">{a.bidCount ? `Buy It Now (${money(L.buyNow)}) ended with the first bid` : `Buy It Now ${money(L.buyNow)} until the first bid`}</div>
+          ) : null}
         </div>
         {active && (
           <div className="text-right text-sm">
