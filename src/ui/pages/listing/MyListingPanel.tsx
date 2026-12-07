@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Eye, Heart, HandCoins, Megaphone, PencilLine, XCircle, Send } from 'lucide-react';
+import { Eye, Heart, HandCoins, Megaphone, PencilLine, XCircle, Send, RotateCw } from 'lucide-react';
 import type { UserListing } from '../../../sim/types';
 import { auctionFor } from '../../../sim/market';
-import { endListing, revisePrice, sendOfferToWatchers } from '../../../sell/sell';
+import { endListing, revisePrice, sendOfferToWatchers, stopAutoRelist } from '../../../sell/sell';
 import { activePromo } from '../../../sell/promote';
 import { useGame, toast } from '../../../store/game';
 import { useNow } from '../../../store/clock';
@@ -69,6 +69,24 @@ export function MyListingPanel({ L }: { L: UserListing }) {
         <div className="flex items-center gap-2 rounded-xl bg-bb-violet-50 px-3 py-2 text-xs font-semibold text-bb-violet dark:bg-bb-violet/15 dark:text-violet-200">
           <Megaphone size={14} /> {promo.name} promotion · {timeLeft(L.promo.until - now)} left
         </div>
+      )}
+      {active && L.relist && L.relist.left > 0 && (
+        <div role="note" aria-label="Automatic relist" className="flex items-start gap-2 rounded-xl bg-surface-2 px-3 py-2 text-xs text-fg-2">
+          <RotateCw size={14} className="mt-0.5 shrink-0 text-fg-3" />
+          <span className="flex-1">
+            <strong className="text-fg">Automatic relist on:</strong> if it doesn’t sell it goes back up, up to {L.relist.left} more time{L.relist.left === 1 ? '' : 's'}
+            {L.relist.dropPct ? `, ${L.relist.dropPct}% cheaper each time${L.relist.floor > 0.99 ? ` (not below ${money(L.relist.floor)})` : ''}` : ' at the same price'}.
+            {L.relist.done > 0 && ` Relisted ${L.relist.done} time${L.relist.done === 1 ? '' : 's'} so far.`}{' '}
+            <button className="link font-semibold" onClick={() => stopAutoRelist(L.id)}>
+              Turn off
+            </button>
+          </span>
+        </div>
+      )}
+      {!active && L.relistedAs && (
+        <Link to={`/itm/${L.relistedAs}`} className="btn-ghost w-full">
+          <RotateCw size={14} /> Relisted automatically — view the new listing
+        </Link>
       )}
       {sale && (
         <Link to={`/sale/${sale.id}`} className="btn-primary w-full">

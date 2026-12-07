@@ -27,6 +27,7 @@ import { useTitle } from '../hooks';
 import { searchHref } from '../searchUrl';
 import { cx, money, compact, kmLabel, memberSince, ago, plural } from '../format';
 import { CARRIERS } from '../../shipping/shipping';
+import { combineBlocker, combinePolicy } from '../../shipping/combined';
 
 export default function ListingPage() {
   const { id = '' } = useParams();
@@ -176,6 +177,17 @@ function ListingView({ L }: { L: Listing }) {
                 <div className="mt-0.5 inline-flex items-center gap-1 text-xs text-fg-3">
                   <MapPin size={12} /> Located in {seller.city.cc === 'US' ? `${seller.city.name}, ${seller.city.region}` : `${seller.city.name}, ${seller.city.country}`} · {kmLabel(km)} away
                 </div>
+                {!mine && combinePolicy(L.sellerId) && (
+                  <div className="mt-1 text-xs text-fg-2">
+                    <strong className="text-fg">Combined shipping:</strong>{' '}
+                    {combineBlocker(L, currentPrice(L))
+                      ? `this item ${combineBlocker(L, currentPrice(L))}.`
+                      : `buy 2+ items from ${seller.handle} in one checkout and each extra item ships ${Math.round(combinePolicy(L.sellerId)!.pct * 100)}% cheaper.`}{' '}
+                    <Link to={`/usr/${L.sellerId}`} className="link">
+                      See their other items
+                    </Link>
+                  </div>
+                )}
               </div>
             </div>
             <div className="flex gap-3 p-4">

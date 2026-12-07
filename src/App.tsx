@@ -12,6 +12,7 @@ const ProfilePage = lazy(() => import('./ui/pages/ProfilePage'));
 const CartPage = lazy(() => import('./ui/pages/CartPage'));
 const CheckoutPage = lazy(() => import('./ui/pages/CheckoutPage'));
 const PromotePage = lazy(() => import('./ui/pages/PromotePage'));
+const BulkSellPage = lazy(() => import('./ui/pages/BulkSellPage'));
 const OrderConfirmation = lazy(() => import('./ui/pages/OrderConfirmation'));
 const MyBotBay = lazy(() => import('./ui/pages/my/MyBotBay'));
 const OrderPage = lazy(() => import('./ui/pages/OrderPage'));
@@ -82,6 +83,7 @@ export function App() {
           <Route path="sell/draft/:draftId" element={<SellPage />} />
           <Route path="sell/inventory/:invId" element={<SellPage />} />
           <Route path="sell/relist/:listingId" element={<SellPage />} />
+          <Route path="sell/bulk" element={<BulkSellPage />} />
           <Route path="sh" element={<SellerHub />} />
           <Route path="sh/:tab" element={<SellerHub />} />
           <Route path="seller" element={<SellerHub />} />

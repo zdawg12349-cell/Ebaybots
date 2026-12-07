@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Eye, Heart, HandCoins, Gavel, ShoppingCart, Megaphone, Pencil, Send, XCircle, Search, RotateCw, Tag, Plus } from 'lucide-react';
+import { Eye, Heart, HandCoins, Gavel, ShoppingCart, Megaphone, Pencil, Send, XCircle, Search, RotateCw, Tag, Plus, Layers } from 'lucide-react';
 import { useGame, toast } from '../../../store/game';
 import { useNow } from '../../../store/clock';
 import { endListing } from '../../../sell/sell';
@@ -77,9 +77,14 @@ export function ActiveListings() {
         title="Active listings"
         sub={`${active.length} listing${active.length === 1 ? '' : 's'} live`}
         action={
-          <Link to="/sell" className="btn-primary btn-sm">
-            <Plus size={14} /> Create listing
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link to="/sell/bulk" className="btn-secondary btn-sm">
+              <Layers size={14} /> List in bulk
+            </Link>
+            <Link to="/sell" className="btn-primary btn-sm">
+              <Plus size={14} /> Create listing
+            </Link>
+          </div>
         }
       />
       {vacation && (
@@ -290,7 +295,8 @@ export function UnsoldListings() {
         <ul className="space-y-3">
           {rows.map((L) => {
             const inv = L.invId ? inventory.find((i) => i.id === L.invId) : undefined;
-            const relisted = !!inv?.listingId && inv.listingId !== L.id;
+            const relistId = L.relistedAs ?? (inv?.listingId && inv.listingId !== L.id ? inv.listingId : undefined);
+            const relisted = !!relistId;
             const gone = !!inv?.soldAt || (L.invId && !inv);
             const why = L.status === 'ended' ? 'You ended it' : L.format === 'auction' ? (L.bids.length ? 'Reserve not met' : 'No bids') : 'Didn’t sell in time';
             return (
@@ -308,8 +314,8 @@ export function UnsoldListings() {
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   {relisted ? (
-                    <Link to={`/itm/${inv!.listingId}`} className="btn-ghost btn-sm">
-                      Relisted · view
+                    <Link to={`/itm/${relistId}`} className="btn-ghost btn-sm">
+                      {L.relistedAs ? 'Relisted automatically' : 'Relisted'} · view
                     </Link>
                   ) : gone ? (
                     <span className="text-xs text-fg-3">Item no longer in inventory</span>

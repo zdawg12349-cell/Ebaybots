@@ -4,7 +4,7 @@ import { DEAL_LIMIT, DEAL_ECHO } from '../../../pricing/deals';
 import { AUTH_THRESHOLD, TEST_CARD } from '../../../checkout/checkout';
 import { MAX_OFFER_ROUNDS } from '../../../sim/actions';
 import { bidIncrement } from '../../../pricing/market';
-import { AUCTION_DURATIONS, BIN_DURATION_DAYS } from '../../../sell/sell';
+import { AUCTION_DURATIONS, BIN_DURATION_DAYS, RELIST_TIMES, RELIST_DROPS } from '../../../sell/sell';
 import { PROMO_PLANS } from '../../../sell/promote';
 import { CONDITIONS, CONDITION_HELP, CONDITION_LABEL } from '../../../catalog/types';
 import { CASE_REASON_LABEL } from '../../../store/types';
@@ -413,7 +413,25 @@ export const ARTICLES: HelpArticle[] = [
     group: 'Delivery',
     icon: 'Truck',
     summary: 'Packages arrive in real minutes. Follow every scan on a live map.',
-    keywords: ['shipping', 'delivery', 'tracking', 'track', 'carrier', 'botpost', 'arrive', 'late', 'map', 'how long', 'minutes', 'eta'],
+    keywords: [
+      'shipping',
+      'delivery',
+      'tracking',
+      'track',
+      'carrier',
+      'botpost',
+      'arrive',
+      'late',
+      'map',
+      'how long',
+      'minutes',
+      'eta',
+      'combined shipping',
+      'combine',
+      'multiple items',
+      'same seller',
+      'one package',
+    ],
     sections: [
       {
         h: 'How long shipping takes',
@@ -438,6 +456,21 @@ export const ARTICLES: HelpArticle[] = [
             ],
           },
           { p: 'You’ll get a notification at each step. Closed the tab? Time keeps passing. When you come back, BotBay catches up on everything that happened while you were away.' },
+        ],
+      },
+      {
+        h: 'Combined shipping',
+        blocks: [
+          {
+            p: 'Many sellers combine shipping. Buy **two or more items from the same seller in one checkout** and they go out together in one package with one tracking number. The item with the highest shipping charge pays it in full, and each other item ships for the seller’s discount: **25% to 60% less**, depending on the seller.',
+          },
+          {
+            ul: [
+              'A listing tells you if its seller combines shipping, with a link to their other items. Your cart shows the saving for each seller, and checkout takes it off the order total.',
+              '**Doesn’t combine:** items on a seller-run sale (Daily Deals), items that go through the authentication center, and free-shipping items (there’s nothing to take off, and they don’t make the others free).',
+              'The package leaves when the slowest item in it is ready. Refunds pay back what you actually paid for an item, discounted shipping included.',
+            ],
+          },
         ],
       },
     ],
@@ -705,7 +738,31 @@ export const ARTICLES: HelpArticle[] = [
     group: 'Selling',
     icon: 'Store',
     summary: 'List items from your inventory, choose a format and price, and ship to the bots who buy them.',
-    keywords: ['sell', 'list', 'listing', 'inventory', 'resell', 'flip', 'price', 'photos', 'auction', 'buy it now', 'draft', 'ship', 'handling', 'label', 'vacation', 'promote'],
+    keywords: [
+      'sell',
+      'list',
+      'listing',
+      'inventory',
+      'resell',
+      'flip',
+      'price',
+      'photos',
+      'auction',
+      'buy it now',
+      'draft',
+      'ship',
+      'handling',
+      'label',
+      'vacation',
+      'promote',
+      'bulk',
+      'list in bulk',
+      'many items',
+      'relist',
+      'automatic relist',
+      'auto relist',
+      'unsold',
+    ],
     sections: [
       {
         h: 'What you can sell',
@@ -730,6 +787,32 @@ export const ARTICLES: HelpArticle[] = [
           },
           {
             p: 'Choose **Review listing** to see a summary with your fees and earnings, then **Post listing**. Your first listing needs a quick [BotCheck](/help/botcheck). Save unfinished listings as drafts in [Seller Hub](/sh/drafts).',
+          },
+        ],
+      },
+      {
+        h: 'Listing in bulk',
+        blocks: [
+          {
+            p: 'Got a pile of things to sell? [List in bulk](/sell/bulk) (from [Inventory](/my/inventory) or Seller Hub) puts several items up at once as Buy It Now listings. Each one gets an honest description written from its true condition (anything missing is spelled out) and starts at the recommended price from recent sales. Set every price to Quick sale, Recommended or High in one click, or change any of them.',
+          },
+          {
+            ul: [
+              'One set of settings covers them all: offers, free or buyer-paid shipping, returns, handling time and automatic relist.',
+              '**Photograph each item** takes three studio photos of every item as it really is. It takes a moment per item, but real photos build trust and sell faster.',
+              'Each listing goes through the same checks as the Sell form, including your selling limits. Items with something odd about them (a wrong item, a fake, a box of bricks) have to be listed on their own, so you can describe them properly.',
+            ],
+          },
+        ],
+      },
+      {
+        h: 'Automatic relist',
+        blocks: [
+          {
+            p: `Set **Automatic relist** on the Sell form (up to ${Math.max(...RELIST_TIMES)} times) and a listing that ends without selling goes straight back up with the same photos, title, description and settings. You can lower the price by ${RELIST_DROPS.filter(Boolean).join(', ')}% each time and set a lowest price it never goes under. The form shows the prices it would use.`,
+          },
+          {
+            p: 'A relisted item starts over like any new listing: no views, watchers, bids or promotion. It still has to fit your selling limits; if it doesn’t, you’ll be told and it waits in [Unsold & ended](/sh/unsold). Turn automatic relist off any time from the listing page.',
           },
         ],
       },

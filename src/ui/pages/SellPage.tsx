@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Boxes, Tag, Sparkles, AlertTriangle, Plus, X, Gavel, ShoppingCart, Truck, RotateCcw, Megaphone, Save, Trash2, CheckCircle2, Wand2, Info, BadgePercent, Award } from 'lucide-react';
+import { Boxes, Tag, Sparkles, AlertTriangle, Plus, X, Gavel, ShoppingCart, Truck, RotateCcw, Megaphone, Save, Trash2, CheckCircle2, Wand2, Info, BadgePercent, Award, RotateCw } from 'lucide-react';
 import { useGame, simNow, toast } from '../../store/game';
 import { getItem, getCategory, getSpecifics, CONDITIONS, CONDITION_LABEL, CONDITION_HELP, CONDITION_RANK, type Condition } from '../../catalog';
 import { suggestPrice } from '../../pricing/engine';
@@ -12,11 +12,24 @@ import { pickListings } from '../../search/query';
 import { postageCost } from '../../shipping/shipping';
 import { sellerFees, sellingLimits, FVF_RATE, TRP_DISCOUNT } from '../../economy/economy';
 import { mySellerLevel, TRP_HANDLING } from '../../sim/market';
-import { emptySellForm, validateSellForm, createListing, saveDraft, deleteDraft, listableBlocker, AUCTION_DURATIONS, BIN_DURATION_DAYS, type SellErrors } from '../../sell/sell';
+import {
+  emptySellForm,
+  validateSellForm,
+  createListing,
+  saveDraft,
+  deleteDraft,
+  listableBlocker,
+  AUCTION_DURATIONS,
+  BIN_DURATION_DAYS,
+  RELIST_TIMES,
+  RELIST_DROPS,
+  writeDescription,
+  type SellErrors,
+} from '../../sell/sell';
 import { PROMO_PLANS } from '../../sell/promote';
 import { sellFormFromInventory, fitTitle, scamLabel } from '../../inventory/inventory';
 import { truthPhoto } from '../../images/photos';
-import type { InventoryItem, SellForm } from '../../store/types';
+import type { SellForm } from '../../store/types';
 import { PhotoManager } from './sell/PhotoManager';
 import { ItemImage } from '../components/ItemImage';
 import { PriceChart, condFilterFor } from '../components/PriceChart';
@@ -55,20 +68,6 @@ function titleIdeas(f: SellForm): string[] {
     `${item.brand} ${item.model} ${specs.Type ?? ''} ${variant} ${lead[c] || tail[c]}`,
   ].map((t) => fitTitle(t.replace(/\s+/g, ' ').trim()));
   return [...new Set(ideas)].filter((t) => t !== f.title).slice(0, 4);
-}
-
-function draftDescription(f: SellForm, inv?: InventoryItem): string {
-  if (f.itemId === null) return '';
-  const item = getItem(f.itemId);
-  const c = (f.condition || 'USED') as Condition;
-  const lines = [
-    `${item.name}.`,
-    `Condition: ${CONDITION_LABEL[c]}. ${CONDITION_HELP[c]}`,
-    inv?.missing.length ? `Please note: does not include ${inv.missing.join(', ')}.` : 'Everything shown in the photos is included.',
-    inv?.broken || c === 'PARTS' ? 'Sold as-is for parts or repair: it does not work.' : c === 'NEW_IN_BOX' ? 'Factory sealed.' : 'Tested and working.',
-    `Ships within ${f.handlingMin} minute${f.handlingMin === 1 ? '' : 's'} with tracking. ${f.returns === '30d' ? '30-day returns accepted.' : 'No returns, so please ask any questions before buying.'}`,
-  ];
-  return lines.join('\n\n');
 }
 
 function Section({ id, n, title, children, done }: { id: string; n: number; title: string; children: React.ReactNode; done?: boolean }) {
@@ -168,6 +167,10 @@ export default function SellPage() {
           handlingMin: L.handlingMin,
           returns: L.returns,
           invId: L.invId,
+          buyNow: L.format === 'auction' && L.buyNow ? String(L.buyNow) : '',
+          autoRelist: L.relist ? L.relist.left + L.relist.done : 0,
+          relistDrop: L.relist?.dropPct ?? 0,
+          relistFloor: L.relist && L.relist.dropPct && L.relist.floor > 0.99 ? String(L.relist.floor) : '',
         });
         setForm(f);
       } else setForm(null);
@@ -294,6 +297,16 @@ export default function SellPage() {
   const cond = form.condition as Condition | '';
   const overstated = cond && inv && CONDITION_RANK[cond] > CONDITION_RANK[inv.condition];
   const priceNum = form.format === 'bin' ? num(form.price) : num(form.startPrice);
+  // the prices automatic relist would use, one per relist
+  const relistPlan: number[] = [];
+  if (form.autoRelist && priceNum > 0) {
+    const floor = form.relistDrop && num(form.relistFloor ?? '') >= 0.99 ? num(form.relistFloor ?? '') : 0.99;
+    let p = priceNum;
+    for (let k = 0; k < form.autoRelist; k++) {
+      p = Math.round(Math.max(floor, Math.min(p, p * (1 - (form.relistDrop ?? 0) / 100))) * 100) / 100;
+      relistPlan.push(p);
+    }
+  }
   const shipNum = form.freeShipping ? 0 : num(form.shippingCost);
   // Top Rated Plus: Top Rated sellers get 10% off the final value fee on fast-shipping listings with 30-day returns
   const trpLevel = mySellerLevel() === 'top';
@@ -506,7 +519,7 @@ export default function SellPage() {
                 placeholder="Condition details, what’s included, any flaws…"
               />
             </Field>
-            <button className="btn-ghost btn-sm mt-2" onClick={() => set('description', draftDescription(form, inv))}>
+            <button className="btn-ghost btn-sm mt-2" onClick={() => set('description', writeDescription(form, inv))}>
               <Wand2 size={14} /> Write it for me
             </button>
             {form.description.trim().length > 0 && form.description.trim().length < 40 && (
@@ -651,6 +664,51 @@ export default function SellPage() {
                 </fieldset>
               </div>
             )}
+            <fieldset id="sell-autoRelist" className="mt-5 rounded-2xl border border-line p-4">
+              <legend className="px-1 text-sm font-bold">
+                <span className="inline-flex items-center gap-1.5">
+                  <RotateCw size={14} className="text-fg-3" /> Automatic relist
+                </span>
+              </legend>
+              <p className="mb-3 text-xs text-fg-3">
+                If it ends without selling, put it straight back up with the same photos, title and description. Relisted items start over with no views or watchers.
+              </p>
+              <div className="grid gap-4 sm:grid-cols-3">
+                <Field label="Relist if it doesn’t sell" htmlFor="sell-relistTimes" error={errors.autoRelist}>
+                  <select id="sell-relistTimes" className="input" value={form.autoRelist ?? 0} onChange={(e) => set('autoRelist', Number(e.target.value))}>
+                    {RELIST_TIMES.map((n) => (
+                      <option key={n} value={n}>
+                        {n === 0 ? 'Don’t relist' : `Up to ${n} time${n === 1 ? '' : 's'}`}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label={`Lower the ${form.format === 'bin' ? 'price' : 'starting bid'} each time`} htmlFor="sell-relistDrop" error={errors.relistDrop}>
+                  <select id="sell-relistDrop" className="input" disabled={!form.autoRelist} value={form.relistDrop ?? 0} onChange={(e) => set('relistDrop', Number(e.target.value))}>
+                    {RELIST_DROPS.map((n) => (
+                      <option key={n} value={n}>
+                        {n === 0 ? 'Keep the same price' : `By ${n}%`}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="But never below" htmlFor="sell-relistFloor" error={errors.relistFloor} hint={form.autoRelist && form.relistDrop ? 'Optional' : undefined}>
+                  <PriceInput
+                    id="sell-relistFloor"
+                    value={form.relistFloor ?? ''}
+                    onChange={(v) => set('relistFloor', v)}
+                    error={!!errors.relistFloor}
+                    placeholder="Optional"
+                    disabled={!form.autoRelist || !form.relistDrop}
+                  />
+                </Field>
+              </div>
+              {!!form.autoRelist && relistPlan.length > 0 && (
+                <p className="mt-3 text-xs text-fg-2" aria-live="polite">
+                  If it keeps not selling: {relistPlan.map((p) => money(p)).join(' → ')}
+                </p>
+              )}
+            </fieldset>
             {sp && (
               <div className="mt-5 rounded-2xl border border-line p-4">
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -939,6 +997,14 @@ export default function SellPage() {
                   : []),
                 ['Shipping', `${form.freeShipping ? 'Free shipping' : `Buyer pays ${money(shipNum)}`} · ships within ${form.handlingMin} min`],
                 ['Returns', form.returns === '30d' ? '30-day returns' : 'No returns'],
+                ...(form.autoRelist
+                  ? [
+                      [
+                        'Automatic relist',
+                        `Up to ${form.autoRelist} time${form.autoRelist === 1 ? '' : 's'}${form.relistDrop ? `, ${form.relistDrop}% lower each time (lowest ${money(relistPlan[relistPlan.length - 1] ?? 0)})` : ''}`,
+                      ] as [string, string],
+                    ]
+                  : []),
               ] as [string, string][]
             ).map(([k, v]) => (
               <div key={k} className="flex justify-between gap-4 px-4 py-2.5">
@@ -968,7 +1034,7 @@ export default function SellPage() {
   );
 }
 
-function PriceInput({ id, value, onChange, error, placeholder }: { id: string; value: string; onChange: (v: string) => void; error?: boolean; placeholder?: string }) {
+function PriceInput({ id, value, onChange, error, placeholder, disabled }: { id: string; value: string; onChange: (v: string) => void; error?: boolean; placeholder?: string; disabled?: boolean }) {
   return (
     <div className="relative">
       <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-3">$</span>
@@ -978,6 +1044,7 @@ function PriceInput({ id, value, onChange, error, placeholder }: { id: string; v
         inputMode="decimal"
         value={value}
         placeholder={placeholder ?? '0.00'}
+        disabled={disabled}
         onChange={(e) => onChange(e.target.value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1'))}
       />
     </div>

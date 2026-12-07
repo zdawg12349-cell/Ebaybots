@@ -149,7 +149,10 @@ export interface Purchase {
   title: string;
   condition: Condition;
   price: number;
+  /** shipping paid (after any combined shipping discount) */
   shipping: number;
+  /** shipped in one package with other items from the same seller */
+  combined?: { with: number; saved: number };
   sellerId: string;
   returns: 'none' | '30d';
   photos: number;
@@ -205,6 +208,8 @@ export interface Order {
   purchaseIds: string[];
   subtotal: number;
   shipping: number;
+  /** what combined shipping took off */
+  combinedSaved?: number;
   tax: number;
   total: number;
   botbucksUsed: number;
@@ -432,6 +437,12 @@ export interface SellForm {
   reserve: string;
   /** auctions: optional Buy It Now price */
   buyNow?: string;
+  /** relist automatically if it ends unsold: how many times (0 = don't) */
+  autoRelist?: number;
+  /** lower the price by this many percent each time it relists */
+  relistDrop?: number;
+  /** never relist below this price (blank: no limit) */
+  relistFloor?: string;
   durationMin: number;
   freeShipping: boolean;
   shippingCost: string;

@@ -293,6 +293,12 @@ export default function OrderPage() {
                 <span className="text-fg-2">Shipping</span>
                 <span>{p.shipping ? money(p.shipping) : 'Free'}</span>
               </div>
+              {p.combined && (
+                <div className="text-xs text-bb-green">
+                  Shipped in one package with {p.combined.with - 1} other item{p.combined.with > 2 ? 's' : ''} from this seller
+                  {p.combined.saved > 0 ? `: saved ${money(p.combined.saved)} on shipping` : ''}
+                </div>
+              )}
               <div className="pt-2 text-xs text-fg-3">
                 Ship to {order.address.first} {order.address.last}, {order.address.city} · Card •••• {order.cardLast4}
               </div>

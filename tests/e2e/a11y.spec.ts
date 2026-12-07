@@ -34,6 +34,7 @@ const PAGES = [
   '/deals',
   '/cart',
   '/sell',
+  '/sell/bulk',
   '/help',
   '/help/conditions',
   '/auth-center',

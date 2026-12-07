@@ -1,11 +1,11 @@
-import { getItem, CONDITION_LABEL } from '../catalog';
+import { getItem, CONDITION_LABEL, CONDITION_HELP } from '../catalog';
 import type { Condition } from '../catalog/types';
 import { getBot } from '../bots/botGen';
 import { distanceKm } from '../bots/locations';
 import { MIN, DAY, round2 } from '../pricing/market';
 import { planShipment, postageCost } from '../shipping/shipping';
 import { useGame, simNow, addLedger, notify, toast, money, nextId, gameSalt } from '../store/game';
-import type { SellForm, FeedbackEntry } from '../store/types';
+import type { SellForm, FeedbackEntry, InventoryItem } from '../store/types';
 import type { UserListing, Truth } from '../sim/types';
 import { ME } from '../sim/auction';
 import { botMessage } from '../sim/actions';
@@ -16,6 +16,9 @@ import { createSale } from '../bots/brain';
 
 export const AUCTION_DURATIONS = [3, 5, 10, 15, 30, 60, 180, 1440]; // sim-minutes
 export const BIN_DURATION_DAYS = 30;
+/** like the real tool: relist an unsold item automatically, up to 8 times */
+export const RELIST_TIMES = [0, 1, 2, 3, 5, 8];
+export const RELIST_DROPS = [0, 5, 10, 15];
 
 export function emptySellForm(): SellForm {
   return {
@@ -34,6 +37,9 @@ export function emptySellForm(): SellForm {
     startPrice: '',
     reserve: '',
     buyNow: '',
+    autoRelist: 0,
+    relistDrop: 0,
+    relistFloor: '',
     durationMin: 10,
     freeShipping: true,
     shippingCost: '',
@@ -43,6 +49,21 @@ export function emptySellForm(): SellForm {
     promoRate: 4,
     invId: null,
   };
+}
+
+/** An honest description from what the player knows about the item (its true condition and what's missing). */
+export function writeDescription(f: SellForm, inv?: InventoryItem): string {
+  if (f.itemId === null) return '';
+  const item = getItem(f.itemId);
+  const c = (f.condition || 'USED') as Condition;
+  const lines = [
+    `${item.name}.`,
+    `Condition: ${CONDITION_LABEL[c]}. ${CONDITION_HELP[c]}`,
+    inv?.missing.length ? `Please note: does not include ${inv.missing.join(', ')}.` : 'Everything shown in the photos is included.',
+    inv?.broken || c === 'PARTS' ? 'Sold as-is for parts or repair: it does not work.' : c === 'NEW_IN_BOX' ? 'Factory sealed.' : 'Tested and working.',
+    `Ships within ${f.handlingMin} minute${f.handlingMin === 1 ? '' : 's'} with tracking. ${f.returns === '30d' ? '30-day returns accepted.' : 'No returns, so please ask any questions before buying.'}`,
+  ];
+  return lines.join('\n\n');
 }
 
 export type SellErrors = Partial<Record<keyof SellForm | 'limits', string>>;
@@ -86,6 +107,16 @@ export function validateSellForm(f: SellForm): SellErrors {
       else if (bn > 250000) e.buyNow = 'That’s above the maximum price';
     }
     if (!AUCTION_DURATIONS.includes(f.durationMin)) e.durationMin = 'Pick a duration';
+  }
+  if (f.autoRelist) {
+    if (!RELIST_TIMES.includes(f.autoRelist)) e.autoRelist = 'Pick how many times to relist';
+    if (!RELIST_DROPS.includes(f.relistDrop ?? 0)) e.relistDrop = 'Pick a price drop';
+    if (f.relistDrop && f.relistFloor?.trim()) {
+      const fl = num(f.relistFloor);
+      const base = f.format === 'bin' ? num(f.price) : num(f.startPrice);
+      if (!(fl >= 0.99)) e.relistFloor = 'Enter a lowest price of at least $0.99';
+      else if (!(fl < base)) e.relistFloor = `The lowest price must be below your ${f.format === 'bin' ? 'price' : 'starting bid'}`;
+    }
   }
   if (!f.freeShipping) {
     const sc = num(f.shippingCost);
@@ -192,6 +223,7 @@ export function createListing(f: SellForm, draftId?: string): { ok: boolean; id?
       lastBotCheck: now,
       priceHistory: [{ t: now, price }],
       closet: !f.invId,
+      ...(f.autoRelist ? { relist: { left: f.autoRelist, dropPct: f.relistDrop ?? 0, floor: f.relistDrop && f.relistFloor?.trim() ? round2(num(f.relistFloor)) : 0.99, done: 0 } } : {}),
     };
     s.listings.unshift(L);
     if (f.invId) {
@@ -201,6 +233,82 @@ export function createListing(f: SellForm, draftId?: string): { ok: boolean; id?
     if (draftId) s.drafts = s.drafts.filter((d) => d.id !== draftId);
   });
   return { ok: true, id };
+}
+
+/**
+ * Automatic relist: a listing that ended unsold goes back up as a fresh listing (same photos,
+ * title, description and settings) with the price lowered by the chosen step, never below the
+ * lowest price. Like relisting by hand it starts over with no views, watchers or promotion,
+ * and it still has to fit the selling limits and the item must still be the player's to sell.
+ * Returns the new listing's id, or why it didn't relist.
+ */
+export function autoRelist(id: string, t: number): { id?: string; reason?: string } {
+  const st = useGame.getState();
+  const L = st.listings.find((l) => l.id === id);
+  const rl = L?.relist;
+  if (!L || !rl || rl.left <= 0 || L.status !== 'unsold' || L.relistedAs) return { reason: 'off' };
+  if (L.invId) {
+    const blocked = listableBlocker(L.invId);
+    if (blocked) return { reason: blocked };
+  }
+  const price = round2(Math.max(rl.floor, Math.min(L.price, L.price * (1 - rl.dropPct / 100))));
+  const lim = sellingLimits();
+  const active = st.listings.filter((l) => l.status === 'active');
+  if (active.length >= lim.items || active.reduce((a, l) => a + l.price, 0) + price > lim.amount) return { reason: 'This would go over your selling limits.' };
+  const r = new Rng(hashInts(WORLD_SEED, Math.floor(t), hashStr(L.id), 0x7e1));
+  let nid = '';
+  useGame.setState((s) => {
+    s.counters.listing += 1;
+    nid = `u${s.counters.listing}`;
+    const old = s.listings.find((l) => l.id === id)!;
+    const N: UserListing = {
+      ...JSON.parse(JSON.stringify(old)),
+      id: nid,
+      status: 'active',
+      price,
+      start: t,
+      end: t + old.durationMin * MIN,
+      createdAt: t,
+      lastBotCheck: t,
+      priceHistory: [{ t, price }],
+      descSeed: r.int(0, 2 ** 30),
+      bidSeed: r.int(0, 2 ** 30),
+      bids: [],
+      views: 0,
+      watchers: 0,
+      watcherIds: [],
+      soldTo: null,
+      soldAt: null,
+      soldPrice: 0,
+      promoted: false,
+      promoRate: 0,
+      autoAccept: old.autoAccept < price ? old.autoAccept : 0,
+      autoDecline: old.autoDecline < price ? old.autoDecline : 0,
+      floor: old.floor < price ? old.floor : 0,
+      relist: { ...rl, left: rl.left - 1, done: rl.done + 1 },
+    };
+    delete N.sim;
+    delete N.promo;
+    delete N.pendingBuyers;
+    delete N.watcherOffer;
+    delete N.relistedAs;
+    s.listings.unshift(N);
+    old.relistedAs = nid;
+    if (old.invId) {
+      const inv = s.inventory.find((i) => i.id === old.invId);
+      if (inv) inv.listingId = nid;
+    }
+  });
+  return { id: nid };
+}
+
+/** Turn automatic relist off for a listing (it ends as normal if it doesn't sell). */
+export function stopAutoRelist(id: string): void {
+  useGame.setState((s) => {
+    const x = s.listings.find((l) => l.id === id);
+    if (x) delete x.relist;
+  });
+  toast('Automatic relist turned off', 'If it doesn’t sell, it will move to Unsold & ended.');
 }
 
 export function saveDraft(f: SellForm, draftId?: string): string {

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Boxes, Tag, AlertTriangle, CheckCircle2, Plus } from 'lucide-react';
+import { Boxes, Tag, AlertTriangle, CheckCircle2, Plus, Layers } from 'lucide-react';
 import { useGame } from '../../../store/game';
 import { useNow } from '../../../store/clock';
 import { getItem, CONDITION_SHORT } from '../../../catalog';
@@ -45,9 +45,16 @@ export default function Inventory() {
           </>
         }
         action={
-          <Link to="/sell" className="btn-secondary btn-sm">
-            <Plus size={14} /> Sell something from your closet
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            {rows.filter((r) => r.state === 'stock').length > 1 && (
+              <Link to="/sell/bulk" className="btn-primary btn-sm">
+                <Layers size={14} /> List in bulk
+              </Link>
+            )}
+            <Link to="/sell" className="btn-secondary btn-sm">
+              <Plus size={14} /> Sell something from your closet
+            </Link>
+          </div>
         }
       />
       <div className="mb-4 flex flex-wrap gap-2">

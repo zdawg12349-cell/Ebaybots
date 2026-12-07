@@ -61,11 +61,11 @@ The E2E suite builds the app and serves it on port 4173. Headless Chromium gets 
 
 ## How to play
 
-1. **Buy.** Search or browse, then use Buy It Now, add to cart, make an offer or bid in an auction (proxy bids, live countdowns, bot snipers; some auctions have a Buy It Now price until the first bid, and if you just miss out the seller may send a Second Chance Offer). Daily Deals have limited stock and a limit of 2 per buyer. Check out with the built-in test data: card `4242 4242 4242 4242`, any future expiry, any CVV.
+1. **Buy.** Search or browse, then use Buy It Now, add to cart, make an offer or bid in an auction (proxy bids, live countdowns, bot snipers; some auctions have a Buy It Now price until the first bid, and if you just miss out the seller may send a Second Chance Offer). Daily Deals have limited stock and a limit of 2 per buyer. Buy two or more things from one seller in a single checkout and many sellers combine shipping: one package, and each extra item ships 25–60% cheaper. Check out with the built-in test data: card `4242 4242 4242 4242`, any future expiry, any CVV.
 2. **Wait for shipping.** It takes 2–15 real minutes at 1× speed. Settings → Simulation clock lets you speed up to 30× or skip ahead.
 3. **Unbox** the package in 3D. Peel the tape, open the flaps, pull out the packing, lift the item out, then inspect it under a flashlight.
 4. **Keep it or return it.** If the item isn't what the listing promised, open a case. Bots answer in character, and the BotBay Guarantee reviews the hidden truth.
-5. **Flip it.** From your Inventory, "Sell this item" fills in the listing form for you, including studio photos of the item's true condition. Price it with the suggested-price panel and comps, review it, then post it. Bots buy when your price is below what they're willing to pay, and they compare: if the same item is on Daily Deals, they won't pay much more than the deal. Reach Top Rated and offer 30-day returns with fast handling for Top Rated Plus: a badge and 10% off the final value fee.
+5. **Flip it.** From your Inventory, "Sell this item" fills in the listing form for you, including studio photos of the item's true condition. Price it with the suggested-price panel and comps, review it, then post it. Bots buy when your price is below what they're willing to pay, and they compare: if the same item is on Daily Deals, they won't pay much more than the deal. Got a lot to sell? **List in bulk** puts several inventory items up at once with honest descriptions and recommended prices, and **Automatic relist** puts an unsold item straight back up (optionally a little cheaper each time). Reach Top Rated and offer 30-day returns with fast handling for Top Rated Plus: a badge and 10% off the final value fee.
 
 Keyboard: press `?` anywhere for the shortcuts. `/` focuses search, `g` then `c` opens the cart, and so on.
 
@@ -165,13 +165,15 @@ Each spec item and the files that implement it.
 
 ### §4 Selling
 
-| Feature                                                                                                                                       | Where                                                      |
-| --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Step-by-step form; "Review listing" dialog, then Post                                                                                         | `src/ui/pages/SellPage.tsx`, `src/sell/sell.ts`            |
-| Photos: picker (multiple), drag to reorder, cover, delete, IndexedDB blobs, studio photos                                                     | `src/ui/pages/sell/PhotoManager.tsx`, `src/lib/persist.ts` |
-| Title suggestions, category, the six conditions, specifics, BIN/offers/auction, suggested price + comps + chart, shipping, returns, promotion | `src/ui/pages/SellPage.tsx`, `src/pricing/engine.ts`       |
-| BotCheck ("I'm not a bot" with an image challenge) before the first listing                                                                   | `src/ui/components/BotCheck.tsx`                           |
-| Drafts                                                                                                                                        | `src/sell/sell.ts`, `src/ui/pages/seller/Drafts.tsx`       |
+| Feature                                                                                                                                       | Where                                                                                             |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Step-by-step form; "Review listing" dialog, then Post                                                                                         | `src/ui/pages/SellPage.tsx`, `src/sell/sell.ts`                                                   |
+| Photos: picker (multiple), drag to reorder, cover, delete, IndexedDB blobs, studio photos                                                     | `src/ui/pages/sell/PhotoManager.tsx`, `src/lib/persist.ts`                                        |
+| Title suggestions, category, the six conditions, specifics, BIN/offers/auction, suggested price + comps + chart, shipping, returns, promotion | `src/ui/pages/SellPage.tsx`, `src/pricing/engine.ts`                                              |
+| BotCheck ("I'm not a bot" with an image challenge) before the first listing                                                                   | `src/ui/components/BotCheck.tsx`                                                                  |
+| Drafts                                                                                                                                        | `src/sell/sell.ts`, `src/ui/pages/seller/Drafts.tsx`                                              |
+| Automatic relist (up to 8 times, optional price drop and lowest price), status and turn-off on the listing page                               | `src/sell/sell.ts` (`autoRelist`), `src/bots/brain.ts`, `src/ui/pages/listing/MyListingPanel.tsx` |
+| List in bulk: several inventory items at once, honest descriptions, price presets, shared settings, studio photos, selling limits             | `src/sell/bulk.ts`, `src/ui/pages/BulkSellPage.tsx`                                               |
 
 ### §5 Bots
 
@@ -194,11 +196,12 @@ Each spec item and the files that implement it.
 
 ### §7 Shipping
 
-| Feature                                                                  | Where                                                                                                                 |
-| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| ETA from seller location, handling, speed and size                       | `src/shipping/shipping.ts`, `src/shipping/geoData.ts`                                                                 |
-| Tracking timeline, live countdown, animated route map                    | `src/ui/pages/OrderPage.tsx`, `src/ui/components/TrackingMap.tsx`, `src/shipping/route.ts`, `src/shipping/tracker.ts` |
-| Notifications on each step; "📦 Your package has arrived! Unbox it now." | `src/sim/engine.ts`, `src/ui/layout/Toaster.tsx`                                                                      |
+| Feature                                                                                                                   | Where                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Combined shipping: one package per seller, each extra item at the seller's discount (not for sale or authenticated items) | `src/shipping/combined.ts`, `src/checkout/checkout.ts`, `src/ui/pages/CartPage.tsx`                                   |
+| ETA from seller location, handling, speed and size                                                                        | `src/shipping/shipping.ts`, `src/shipping/geoData.ts`                                                                 |
+| Tracking timeline, live countdown, animated route map                                                                     | `src/ui/pages/OrderPage.tsx`, `src/ui/components/TrackingMap.tsx`, `src/shipping/route.ts`, `src/shipping/tracker.ts` |
+| Notifications on each step; "📦 Your package has arrived! Unbox it now."                                                  | `src/sim/engine.ts`, `src/ui/layout/Toaster.tsx`                                                                      |
 
 ### §8 Unboxing
 
@@ -259,6 +262,7 @@ Each spec item and the files that implement it.
   - selling while offline: nothing sells while you're away, watchers decide when you return, overpriced items still don't sell; promotions (payment, upgrade, expiry, more views);
   - Daily Deals can't be flipped for profit: sale stock and the 2-per-buyer limit, no offers on sale items, no bot paying enough for a copy to cover the deal price and fees while a deal is live, and prices recovering over about a week after it ends;
   - Second Chance Offers (who gets one, at what price, delivery, buying, expiry), Buy It Now on auctions (the 30% rule, gone after the first bid, bots taking it on the player's auctions) and Top Rated Plus (who qualifies, the lower fee);
+  - combined shipping (who offers it, the discount, one package and what each item really paid, nothing for sale or authenticated items), automatic relist (the price drop, the lowest price, stopping, selling limits) and bulk listing (honest descriptions, shared settings, odd items left out, selling limits);
   - the help articles;
   - save safety: the safety copy, refusing to overwrite a save from a newer version.
 - **End-to-end tests** (`npm run e2e`) cover:
@@ -273,6 +277,7 @@ Each spec item and the files that implement it.
   - selling: BotCheck, fees, review, sale, shipping, drafts;
   - promoting a listing: the four packages, the simulated card checkout with the email code and the checkmark, and that the card number is never stored;
   - Daily Deals stock and the limit of 2 per buyer, buying an auction's Buy It Now price, the sell form's 30% rule and the Top Rated Plus notes;
+  - combined shipping from the cart to the order, an auction relisting itself 10% cheaper, and listing several inventory items in bulk;
   - after a purchase: tracking, delivery, 3D unboxing, keep, resell, returns and cases;
   - help and settings: theme, speed, backup with photos, restore, erase;
   - typing is never interrupted: pop-ups, checkout, the email code, the sell form, settings and search, each typed slowly across many clock ticks;
@@ -283,6 +288,7 @@ Each spec item and the files that implement it.
 
 - **Seller-run sales.** A few trusted bot sellers mark items down for a while. Their "Was $X" prices feed Daily Deals and the **On sale** filter, which keeps deals realistic without making honest sellers cheap.
 - **Deals aren't a money machine.** A sale has stock (other buyers work through it until it sells out) and a limit of 2 per buyer, and takes no offers. Because everyone can see a deal, bots won't pay much more than its price for the same item from anyone else while it's live, and for about a week after it ends that pull fades back to normal. Watcher offers never stack on a sale. Buying deals is still a good way to get things cheaply; flipping them loses money after fees.
+- **Seller tools without loopholes.** Combined shipping only ever takes money off shipping that was really charged, and sale items don't combine, so two units of a deal can't come in under the price buyers compare against. Automatic relist and bulk listing are shortcuts through the same checks as the Sell form, selling limits included.
 - **Profit starts at zero.** Net worth includes the closet you start with. Profit is measured from your day-one net worth, so owning the closet is never counted as a gain.
 - **Honest photos.** "Photograph your item" (automatic when you list from your inventory) renders the item in its true condition. Overstating the condition in your listing leads to bots filing not-as-described claims.
 - **No external 3D assets.** Models, textures, the environment lighting and the sounds are all generated at runtime. The only optional network use is the Wikimedia photo lookup.

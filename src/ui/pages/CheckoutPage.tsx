@@ -23,6 +23,7 @@ import {
   type FormErrors,
 } from '../../checkout/checkout';
 import { cartRows } from '../../sim/actions';
+import { combineShipping } from '../../shipping/combined';
 import { getListing, isActive, currentPrice, sellerOf } from '../../sim/market';
 import { ME } from '../../sim/auction';
 import { US_STATES } from '../../bots/locations';
@@ -114,6 +115,8 @@ export default function CheckoutPage() {
   }, [phase]);
 
   const totals = computeTotals(lines, useBB);
+  const combined = combineShipping(lines);
+  const shipAfter = new Map(combined.lines.map((l) => [l.listingId, l.shipping]));
   const brand = useSavedCard && saved ? saved.cardBrand : BRAND_LABEL[cardBrand(cardNumber)];
   const short = totals.charge > wallet + 1e-6;
 
@@ -505,12 +508,27 @@ export default function CheckoutPage() {
                     </div>
                     <div className="text-right text-sm">
                       <div className="font-bold tabular-nums">{money(l.price)}</div>
-                      <div className="text-xs text-fg-3">{l.shipping ? `+${money(l.shipping)}` : 'Free shipping'}</div>
+                      {shipAfter.get(l.listingId)! < l.shipping ? (
+                        <div className="text-xs">
+                          <s className="text-fg-3">{money(l.shipping)}</s> <span className="font-semibold text-bb-green">+{money(shipAfter.get(l.listingId)!)} combined</span>
+                        </div>
+                      ) : (
+                        <div className="text-xs text-fg-3">{l.shipping ? `+${money(l.shipping)}` : 'Free shipping'}</div>
+                      )}
                     </div>
                   </li>
                 );
               })}
             </ul>
+            {combined.groups.map((g) => (
+              <p key={g.sellerId} className="mt-4 flex items-start gap-2 rounded-xl bg-green-50 p-3 text-xs text-fg-2 dark:bg-green-500/10">
+                <Package size={14} className="mt-0.5 shrink-0 text-bb-green" />
+                <span>
+                  <strong className="text-fg">Combined shipping from {lines.find((l) => l.listingId === g.listingIds[0])!.sellerHandle}:</strong> {g.listingIds.length} items ship together in one
+                  package. Each extra item ships {Math.round(g.pct * 100)}% cheaper, saving you {money(g.saved)}.
+                </span>
+              </p>
+            ))}
           </section>
         </div>
 
@@ -520,6 +538,7 @@ export default function CheckoutPage() {
             <h2 className="text-lg font-bold">Order summary</h2>
             <Row label={`Items (${lines.length})`} v={money(totals.subtotal)} />
             <Row label="Shipping" v={totals.shipping ? money(totals.shipping) : 'Free'} />
+            {totals.combinedSaved > 0 && <Row label="Combined shipping saved" v={`−${money(totals.combinedSaved)}`} className="text-bb-green" />}
             <Row label="Tax" v={money(totals.tax)} hint="Simulated: no sales tax" />
             {botbucks > 0 && (
               <div className="rounded-xl bg-surface-2 p-3">

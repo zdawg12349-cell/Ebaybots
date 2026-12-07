@@ -4,7 +4,7 @@ import { ARTICLES, ARTICLE_BY_ID, GROUPS, POPULAR, blockText, searchHelp } from 
 // routes the app actually serves (see App.tsx, MyBotBay tabs and Seller Hub tabs)
 const MY_TABS = ['summary', 'recent', 'bids', 'watchlist', 'purchases', 'inventory', 'saved', 'returns', 'messages', 'notifications', 'feedback', 'wallet', 'stats', 'settings'];
 const SH_TABS = ['overview', 'orders', 'active', 'unsold', 'drafts', 'offers', 'questions', 'performance', 'research', 'marketing'];
-const STATIC = ['/', '/cart', '/sell', '/sh', '/my', '/deals', '/auth-center', '/help', '/search'];
+const STATIC = ['/', '/cart', '/sell', '/sh', '/my', '/deals', '/auth-center', '/help', '/search', '/sell/bulk'];
 
 function routeExists(path: string): boolean {
   const p = path.split(/[?#]/)[0];

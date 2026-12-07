@@ -17,7 +17,7 @@ import { sellerFees, TRP_DISCOUNT } from '../economy/economy';
 import { recordSales } from '../store/live';
 import { botQuestion, botOfferMessage, offerResponseText, feedbackComment, botReplyToAnswer } from './templates';
 import { botMessage } from '../sim/actions';
-import { shipSale, buyerPaidMessage } from '../sell/sell';
+import { shipSale, buyerPaidMessage, autoRelist } from '../sell/sell';
 import { openSellerCase } from '../returns/cases';
 import { SLOT_COUNT } from '../sim/world';
 
@@ -248,12 +248,9 @@ function endMyListing(id: string, t: number): void {
         if (i) i.listingId = undefined;
       }
     });
-    notify(
-      'sold',
-      'Your auction ended without a sale',
-      `${L.title}${stt.highBidder && !stt.reserveMet ? ' — the reserve price wasn’t met.' : ' — no bids.'} Try relisting with a lower starting price.`,
-      '/sh/unsold',
-    );
+    const why = stt.highBidder && !stt.reserveMet ? 'the reserve price wasn’t met' : 'no bids';
+    if (relistedNotice(id, t, why)) return;
+    notify('sold', 'Your auction ended without a sale', `${L.title} — ${why}. Try relisting with a lower starting price.`, '/sh/unsold');
     return;
   }
   useGame.setState((s) => {
@@ -264,7 +261,30 @@ function endMyListing(id: string, t: number): void {
       if (i) i.listingId = undefined;
     }
   });
+  if (relistedNotice(id, t, 'it didn’t sell')) return;
   notify('sold', 'Listing ended unsold', L.title, '/sh/unsold', { toast: t > simNow() - MIN });
+}
+
+/** Automatic relist, if the player set it up; tells them either way. True if a notice went out. */
+function relistedNotice(id: string, t: number, why: string): boolean {
+  const L = useGame.getState().listings.find((l) => l.id === id)!;
+  if (!L.relist || L.relist.left <= 0) return false;
+  const r = autoRelist(id, t);
+  const toast = { toast: t > simNow() - MIN };
+  if (!r.id) {
+    notify('sold', 'Couldn’t relist automatically', `${L.title} (${why}). ${r.reason ?? ''} Relist it from Unsold & ended when you can.`, '/sh/unsold', toast);
+    return true;
+  }
+  const N = useGame.getState().listings.find((l) => l.id === r.id)!;
+  const left = N.relist!.left;
+  notify(
+    'sold',
+    'Relisted automatically',
+    `${L.title} (${why}) is back up${N.price < L.price ? ` at ${money(N.price)} (was ${money(L.price)})` : ` at ${money(N.price)}`}. ${left ? `${left} automatic relist${left === 1 ? '' : 's'} left.` : 'That was the last automatic relist.'}`,
+    `/itm/${N.id}`,
+    toast,
+  );
+  return true;
 }
 
 /** How attractive the price is next to what buyers think it's worth (about 1 at a fair price). */

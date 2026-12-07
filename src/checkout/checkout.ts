@@ -4,6 +4,7 @@ import { locateAddress } from '../bots/locations';
 import { Rng, hashInts, hashStr, WORLD_SEED } from '../lib/rng';
 import { fairValue, round2 } from '../pricing/market';
 import { planShipment } from '../shipping/shipping';
+import { combineShipping } from '../shipping/combined';
 import { useGame, simNow, addLedger, money, notify } from '../store/game';
 import type { Address, Purchase, Place, SavedCheckout } from '../store/types';
 import { recordSales } from '../store/live';
@@ -184,7 +185,10 @@ export interface CheckoutLine {
 
 export interface Totals {
   subtotal: number;
+  /** shipping after combined shipping */
   shipping: number;
+  /** what combined shipping took off */
+  combinedSaved: number;
   tax: number;
   botbucks: number;
   total: number;
@@ -192,12 +196,13 @@ export interface Totals {
 }
 
 export function computeTotals(lines: CheckoutLine[], useBotBucks: boolean): Totals {
+  const combined = combineShipping(lines);
   const subtotal = round2(lines.reduce((a, l) => a + l.price, 0));
-  const shipping = round2(lines.reduce((a, l) => a + l.shipping, 0));
+  const shipping = round2(combined.lines.reduce((a, l) => a + l.shipping, 0));
   const tax = 0;
   const total = round2(subtotal + shipping + tax);
   const bb = useBotBucks ? Math.min(useGame.getState().botbucks, total) : 0;
-  return { subtotal, shipping, tax, botbucks: round2(bb), total, charge: round2(total - bb) };
+  return { subtotal, shipping, combinedSaved: combined.saved, tax, botbucks: round2(bb), total, charge: round2(total - bb) };
 }
 
 export { AUTH_THRESHOLD };
@@ -243,8 +248,13 @@ export function placeOrder(lines: CheckoutLine[], address: Address, cardLast4: s
   const orderId = `ord${orderSeq}`;
   const purchases: Purchase[] = [];
   const live: { itemId: number; ev: { t: number; price: number; cond: Purchase['condition']; src: 'me' } }[] = [];
+  // items from one seller that ship combined go out together: one package, one tracking number
+  const combined = combineShipping(lines);
+  const packages = new Map<string, ReturnType<typeof planShipment>>();
+  const groupOf = (id: string) => combined.groups.find((g) => g.listingIds.includes(id));
 
-  for (const ln of lines) {
+  for (const [i, ln0] of lines.entries()) {
+    const ln = combined.lines[i];
     const L = getListing(ln.listingId)!;
     const item = getItem(L.itemId);
     const seller = sellerOf(L);
@@ -253,18 +263,25 @@ export function placeOrder(lines: CheckoutLine[], address: Address, cardLast4: s
     const reason = st.cart.find((c) => c.listingId === L.id)?.reason;
     const via: Purchase['via'] = reason === 'offer' || reason === 'auction' ? reason : 'bin';
     const pid = `p${orderSeq}_${purchases.length + 1}`;
-    const plan = planShipment({
-      seed: pid + L.id,
-      placedAt: now,
-      handlingMin: L.handlingMin,
-      speed: L.speed,
-      item,
-      from,
-      to,
-      auth,
-      slowSeller: seller.bot?.personality === 'sketchy',
-      intl: seller.city.cc !== 'US',
-    });
+    const group = groupOf(L.id);
+    const together = group ? group.listingIds.map((id) => getListing(id)!) : [L];
+    const plan =
+      (group && packages.get(group.sellerId)) ??
+      planShipment({
+        seed: group ? `${orderId}:${group.sellerId}` : pid + L.id,
+        placedAt: now,
+        // the package leaves when the slowest item in it is ready
+        handlingMin: Math.max(...together.map((x) => x.handlingMin)),
+        speed: together.every((x) => x.speed === 'expedited') ? 'expedited' : 'standard',
+        // the heaviest item sets the pace
+        item: together.map((x) => getItem(x.itemId)).reduce((a, b) => (b.weight > a.weight ? b : a)),
+        from,
+        to,
+        auth,
+        slowSeller: seller.bot?.personality === 'sketchy',
+        intl: seller.city.cc !== 'US',
+      });
+    if (group) packages.set(group.sellerId, plan);
     purchases.push({
       id: pid,
       orderId,
@@ -274,6 +291,7 @@ export function placeOrder(lines: CheckoutLine[], address: Address, cardLast4: s
       condition: L.condition,
       price: ln.price,
       shipping: ln.shipping,
+      ...(group ? { combined: { with: group.listingIds.length, saved: round2(ln0.shipping - ln.shipping) } } : {}),
       sellerId: L.sellerId,
       returns: L.returns,
       photos: L.photos,
@@ -281,7 +299,7 @@ export function placeOrder(lines: CheckoutLine[], address: Address, cardLast4: s
       disclosed: [...L.disclosed],
       truth: JSON.parse(JSON.stringify(L.truth)),
       auth,
-      timeline: plan.timeline,
+      timeline: { ...plan.timeline },
       status: 'processing',
       notified: [],
       unboxed: false,
@@ -320,6 +338,7 @@ export function placeOrder(lines: CheckoutLine[], address: Address, cardLast4: s
       purchaseIds: purchases.map((p) => p.id),
       subtotal: totals.subtotal,
       shipping: totals.shipping,
+      ...(totals.combinedSaved ? { combinedSaved: totals.combinedSaved } : {}),
       tax: totals.tax,
       total: totals.total,
       botbucksUsed: totals.botbucks,

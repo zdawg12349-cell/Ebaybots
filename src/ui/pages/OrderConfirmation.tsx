@@ -59,6 +59,7 @@ export default function OrderConfirmation() {
                 <div className="text-xs text-fg-3">
                   {CONDITION_SHORT[p.condition]} · Seller: {userHandle(p.sellerId)} · {money(p.price)}
                   {p.shipping ? ` + ${money(p.shipping)} shipping` : ' · Free shipping'}
+                  {p.combined && ` (combined: saved ${money(p.combined.saved)})`}
                 </div>
                 <div className="mt-1 flex items-center gap-2 text-xs">
                   <span className="font-semibold text-bb-teal">{STATUS_LABEL[st]}</span>
@@ -107,6 +108,12 @@ export default function OrderConfirmation() {
             <span className="text-fg-2">Shipping</span>
             <span>{order.shipping ? money(order.shipping) : 'Free'}</span>
           </div>
+          {!!order.combinedSaved && (
+            <div className="flex justify-between text-bb-green">
+              <span>Combined shipping saved</span>
+              <span>−{money(order.combinedSaved)}</span>
+            </div>
+          )}
           {order.botbucksUsed > 0 && (
             <div className="flex justify-between text-bb-green">
               <span>BotBucks</span>

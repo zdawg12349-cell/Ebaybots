@@ -105,6 +105,10 @@ export interface UserListing extends Listing {
   /** listing edits that bots react to */
   priceHistory: { t: number; price: number }[];
   closet: boolean;
+  /** automatic relist: times left, the price drop each time (%), the lowest price, and how many times it has relisted */
+  relist?: { left: number; dropPct: number; floor: number; done: number };
+  /** the listing this one was automatically relisted as */
+  relistedAs?: string;
 }
 
 export interface AuctionBid {

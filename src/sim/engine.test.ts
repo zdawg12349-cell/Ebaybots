@@ -3,11 +3,11 @@ import { describe, it, expect } from 'vitest';
 import { useGame, simNow, warp } from '../store/game';
 import { world, getListing, currentPrice, auctionFor } from './market';
 import { stepAll } from './engine';
-import { addToCart, makeOffer, placeBid, toggleWatch, sendMessage, reportListing } from './actions';
+import { stockOf, addToCart, makeOffer, placeBid, toggleWatch, sendMessage, reportListing } from './actions';
 import { placeOrder, luhnValid, expiryValid, cvvValid, emailValid, cardBrand } from '../checkout/checkout';
 import { keepPurchase, markUnboxed, sellFormFromInventory } from '../inventory/inventory';
 import { createListing, shipSale } from '../sell/sell';
-import { createSale } from '../bots/brain';
+import { createSale, dealPullFor } from '../bots/brain';
 import { openCase, escalateCase } from '../returns/cases';
 import { MIN } from '../pricing/market';
 import { minNextBid } from './auction';
@@ -40,7 +40,8 @@ describe('game loop', () => {
     const now = simNow();
     const w = world();
     // a cheap BIN listing from an honest-ish seller
-    const L = w.current.find((x) => x.format === 'bin' && w.isActive(x, now) && x.price < 200 && x.price > 20 && !x.truth.scam && x.truth.condition === x.condition)!;
+    // (not a seller-run sale: those have stock and stay up after one is bought)
+    const L = w.current.find((x) => x.format === 'bin' && w.isActive(x, now) && x.price < 200 && x.price > 20 && !x.truth.scam && x.truth.condition === x.condition && !stockOf(x, now))!;
     expect(L).toBeTruthy();
     expect(addToCart(L).ok).toBe(true);
     const wallet0 = useGame.getState().wallet;
@@ -187,7 +188,8 @@ describe('game loop', () => {
   it('bots buy reasonably priced player listings', () => {
     const now = simNow();
     const w = world();
-    const L = w.current.find((x) => x.format === 'bin' && w.isActive(x, now) && x.price > 30)!;
+    // an everyday item (fits a new seller's limits) that isn't on Daily Deals right now, so buyers have nothing cheaper to compare it with
+    const L = w.current.find((x) => x.format === 'bin' && w.isActive(x, now) && x.price > 30 && x.price < 600 && dealPullFor(x.itemId, 'USED', now) === null)!;
     const inv = {
       id: 'x-test-item',
       itemId: L.itemId,
@@ -208,7 +210,7 @@ describe('game loop', () => {
     f.description = 'Used but works great, tested. Light scratches on the back, see photos. Ships fast!';
     f.price = String(Math.round(Number(f.price) * 0.8));
     const cr = createListing(f);
-    expect(cr.ok).toBe(true);
+    expect(cr.errors ?? {}).toEqual({});
     for (let i = 0; i < 24 && useGame.getState().listings.find((l) => l.id === cr.id)!.status === 'active'; i++) {
       warp(10 * MIN);
       stepAll();

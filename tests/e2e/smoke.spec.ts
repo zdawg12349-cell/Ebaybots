@@ -42,6 +42,7 @@ test.describe('every page renders', () => {
     ['/my/feedback', 'Feedback'],
     ['/my/recent', 'Recently viewed'],
     ['/sell', 'What are you selling?'],
+    ['/sell/bulk', 'List items in bulk'],
     ['/sh', 'Overview'],
     ['/sh/listings', 'Active listings'],
     ['/sh/orders', 'Orders'],

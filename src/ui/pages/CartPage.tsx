@@ -1,5 +1,6 @@
 import { Link, useNavigate } from 'react-router-dom';
-import { ShoppingCart, Trash2, Bookmark, BookmarkMinus, Lock, AlertCircle, ShieldCheck } from 'lucide-react';
+import { ShoppingCart, Trash2, Bookmark, BookmarkMinus, Lock, AlertCircle, ShieldCheck, Package } from 'lucide-react';
+import { combinePolicy, combineShipping } from '../../shipping/combined';
 import { cartRows, removeFromCart, toggleSaveForLater, type CartRow } from '../../sim/actions';
 import { sellerOf } from '../../sim/market';
 import { useGame } from '../../store/game';
@@ -24,7 +25,8 @@ export default function CartPage() {
   const saved = rows.filter((r) => r.saved);
   const payable = active.filter((r) => r.available);
   const subtotal = round2(payable.reduce((a, r) => a + r.price, 0));
-  const shipping = round2(payable.reduce((a, r) => a + r.shipping, 0));
+  const combined = combineShipping(payable.map((r) => ({ listingId: r.listing.id, price: r.price, shipping: r.shipping })));
+  const shipping = round2(combined.lines.reduce((a, l) => a + l.shipping, 0));
   const total = round2(subtotal + shipping);
   const groups = new Map<string, CartRow[]>();
   for (const r of active) {
@@ -52,6 +54,8 @@ export default function CartPage() {
         {active.length === 0 && <p className="rounded-2xl bg-surface-2 p-5 text-sm text-fg-2">Everything is saved for later. Move something back to your cart to check out.</p>}
         {[...groups.entries()].map(([sid, list]) => {
           const s = sellerOf(list[0].listing);
+          const policy = combinePolicy(sid);
+          const g = combined.groups.find((x) => x.sellerId === sid);
           return (
             <section key={sid} className="card overflow-hidden">
               <div className="flex items-center gap-2 border-b border-line bg-surface-2 px-5 py-3 text-sm">
@@ -67,6 +71,25 @@ export default function CartPage() {
                   <Line key={r.listing.id} r={r} />
                 ))}
               </ul>
+              {policy && (
+                <div
+                  role="note"
+                  aria-label="Combined shipping"
+                  className={cx('flex items-start gap-2 border-t border-line px-5 py-3 text-xs', g ? 'bg-green-50 text-fg dark:bg-green-500/10' : 'text-fg-2')}
+                >
+                  <Package size={14} className={cx('mt-0.5 shrink-0', g ? 'text-bb-green' : 'text-fg-3')} />
+                  {g ? (
+                    <span>
+                      <strong>Combined shipping:</strong> {g.listingIds.length} items ship together in one package, saving {money(g.saved)}.
+                    </span>
+                  ) : (
+                    <span>
+                      This seller combines shipping: buy more from them in one checkout and each extra item ships {Math.round(policy.pct * 100)}% cheaper. Sale items and items that go through
+                      authentication ship on their own.
+                    </span>
+                  )}
+                </div>
+              )}
             </section>
           );
         })}
@@ -91,6 +114,12 @@ export default function CartPage() {
             <span className="text-fg-2">Shipping</span>
             <span className="tabular-nums">{shipping ? money(shipping) : 'Free'}</span>
           </div>
+          {combined.saved > 0 && (
+            <div className="flex justify-between text-sm text-bb-green">
+              <span>Combined shipping saved</span>
+              <span className="tabular-nums">−{money(combined.saved)}</span>
+            </div>
+          )}
           <div className="flex justify-between border-t border-line pt-3 text-lg font-bold">
             <span>Subtotal</span>
             <span className="tabular-nums">{money(total)}</span>

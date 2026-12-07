@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
-import { PackageCheck, HandCoins, MessageCircleQuestion, FileText, Archive, ArrowRight, TrendingUp, Eye, Heart, Lightbulb, Plus } from 'lucide-react';
+import { PackageCheck, HandCoins, MessageCircleQuestion, FileText, Archive, ArrowRight, TrendingUp, Eye, Heart, Lightbulb, Plus, Layers } from 'lucide-react';
 import { useGame } from '../../../store/game';
 import { useNow } from '../../../store/clock';
 import { saleProfit, sellThroughRate } from '../../../economy/economy';
@@ -80,9 +80,14 @@ export default function Overview() {
           </span>
         }
         action={
-          <Link to="/sell" className="btn-primary btn-sm">
-            <Plus size={14} /> Create listing
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link to="/sell/bulk" className="btn-secondary btn-sm">
+              <Layers size={14} /> List in bulk
+            </Link>
+            <Link to="/sell" className="btn-primary btn-sm">
+              <Plus size={14} /> Create listing
+            </Link>
+          </div>
         }
       />
 
