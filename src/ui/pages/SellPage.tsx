@@ -1,6 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Boxes, Tag, Sparkles, AlertTriangle, Plus, X, Gavel, ShoppingCart, Truck, RotateCcw, Megaphone, Save, Trash2, CheckCircle2, Wand2, Info, BadgePercent, Award, RotateCw } from 'lucide-react';
+import {
+  Boxes,
+  Tag,
+  Sparkles,
+  AlertTriangle,
+  Plus,
+  X,
+  Gavel,
+  ShoppingCart,
+  Truck,
+  RotateCcw,
+  Megaphone,
+  Save,
+  Trash2,
+  CheckCircle2,
+  Wand2,
+  Info,
+  BadgePercent,
+  Award,
+  RotateCw,
+  HandHeart,
+} from 'lucide-react';
 import { useGame, simNow, toast } from '../../store/game';
 import { getItem, getCategory, getSpecifics, CONDITIONS, CONDITION_LABEL, CONDITION_HELP, CONDITION_RANK, type Condition } from '../../catalog';
 import { suggestPrice } from '../../pricing/engine';
@@ -11,6 +32,7 @@ import { dealPullFor } from '../../bots/brain';
 import { pickListings } from '../../search/query';
 import { postageCost } from '../../shipping/shipping';
 import { sellerFees, sellingLimits, FVF_RATE, TRP_DISCOUNT } from '../../economy/economy';
+import { CHARITIES, CHARITY_PCTS, charityBoost, charityById, charitySplit } from '../../sell/charity';
 import { mySellerLevel, TRP_HANDLING } from '../../sim/market';
 import {
   emptySellForm,
@@ -171,6 +193,8 @@ export default function SellPage() {
           autoRelist: L.relist ? L.relist.left + L.relist.done : 0,
           relistDrop: L.relist?.dropPct ?? 0,
           relistFloor: L.relist && L.relist.dropPct && L.relist.floor > 0.99 ? String(L.relist.floor) : '',
+          charityId: L.charity?.id ?? '',
+          charityPct: L.charity?.pct,
         });
         setForm(f);
       } else setForm(null);
@@ -311,7 +335,10 @@ export default function SellPage() {
   // Top Rated Plus: Top Rated sellers get 10% off the final value fee on fast-shipping listings with 30-day returns
   const trpLevel = mySellerLevel() === 'top';
   const trp = trpLevel && form.returns === '30d' && form.handlingMin <= TRP_HANDLING;
-  const fees = sellerFees(priceNum, shipNum, 0, trp ? TRP_DISCOUNT : 0);
+  const fees0 = sellerFees(priceNum, shipNum, 0, trp ? TRP_DISCOUNT : 0);
+  // a charity listing gives its share away, and the fee is credited on that part
+  const giving = form.charityId && charityById(form.charityId) && form.charityPct ? charitySplit(priceNum, shipNum, fees0.fvf, form.charityPct) : null;
+  const fees = giving ? { ...fees0, fvf: giving.fvf, net: fees0.net + fees0.fvf - giving.fvf - giving.donation } : fees0;
   const net = fees.net - label;
   const lim = sellingLimits();
   const activeCount = listings.filter((l) => l.status === 'active').length;
@@ -709,6 +736,48 @@ export default function SellPage() {
                 </p>
               )}
             </fieldset>
+            <fieldset id="sell-charityId" className="mt-5 rounded-2xl border border-line p-4">
+              <legend className="px-1 text-sm font-bold">
+                <span className="inline-flex items-center gap-1.5">
+                  <HandHeart size={14} className="text-pink-600" /> Donate to charity
+                </span>
+              </legend>
+              <p className="mb-3 text-xs text-fg-2">
+                Give part of the sale price to a charity. Charity listings get a badge, more views, and buyers pay a little more ({Math.round(charityBoost(0.1) * 100)}% at 10%, up to{' '}
+                {Math.round(charityBoost(1) * 100)}% at 100%), but always less than you give, so it never makes money. The final value fee is credited on the donated part.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Charity" htmlFor="sell-charity" error={errors.charityId}>
+                  <select
+                    id="sell-charity"
+                    className="input"
+                    value={form.charityId ?? ''}
+                    onChange={(e) => (set('charityId', e.target.value), !form.charityPct && e.target.value && set('charityPct', 0.1))}
+                  >
+                    <option value="">No donation</option>
+                    {CHARITIES.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Share of the sale price" htmlFor="sell-charityPct">
+                  <select id="sell-charityPct" className="input" disabled={!form.charityId} value={form.charityPct ?? 0.1} onChange={(e) => set('charityPct', Number(e.target.value))}>
+                    {CHARITY_PCTS.map((p) => (
+                      <option key={p} value={p}>
+                        {Math.round(p * 100)}%
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+              {form.charityId && charityById(form.charityId) && (
+                <p className="mt-2 text-xs text-fg-2">
+                  {charityById(form.charityId)!.name} {charityById(form.charityId)!.cause}.{giving && priceNum > 0 ? ` At this price you’d give ${money(giving.donation)}.` : ''}
+                </p>
+              )}
+            </fieldset>
             {sp && (
               <div className="mt-5 rounded-2xl border border-line p-4">
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -912,6 +981,12 @@ export default function SellPage() {
                 <span>Final value fee ({trp ? `${Math.round(FVF_RATE * 100 * (1 - TRP_DISCOUNT) * 10) / 10}%, Top Rated Plus` : `${Math.round(FVF_RATE * 100)}%`})</span>
                 <span className="tabular-nums">−{money(fees.fvf)}</span>
               </div>
+              {giving && (
+                <div className="flex justify-between text-fg-2">
+                  <span>Donation ({Math.round((form.charityPct ?? 0) * 100)}%)</span>
+                  <span className="tabular-nums">−{money(giving.donation)}</span>
+                </div>
+              )}
               <div className="flex justify-between text-fg-2">
                 <span>Shipping label (est.)</span>
                 <span className="tabular-nums">−{money(label)}</span>
@@ -1018,6 +1093,12 @@ export default function SellPage() {
               <span className="text-fg-2">Final value fee ({trp ? `${Math.round(FVF_RATE * 100 * (1 - TRP_DISCOUNT) * 10) / 10}%, Top Rated Plus` : `${Math.round(FVF_RATE * 100)}%`})</span>
               <span className="tabular-nums">−{money(fees.fvf)}</span>
             </div>
+            {giving && (
+              <div className="flex justify-between">
+                <span className="text-fg-2">Donation ({Math.round((form.charityPct ?? 0) * 100)}%)</span>
+                <span className="tabular-nums">−{money(giving.donation)}</span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="text-fg-2">Shipping label (est.)</span>
               <span className="tabular-nums">−{money(label)}</span>

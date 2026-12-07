@@ -3,12 +3,13 @@ import { Link } from 'react-router-dom';
 import { ShoppingBag, PackageOpen, Truck, RotateCcw, Star, Search, ShieldAlert } from 'lucide-react';
 import { useGame } from '../../../store/game';
 import { useNow } from '../../../store/clock';
-import { STATUS_LABEL, statusAt } from '../../../shipping/shipping';
+import { liveStatus } from '../../../shipping/shipping';
+import { ShipStatusText } from '../../components/ShipStatusText';
 import { canOpenCase } from '../../../returns/cases';
 import { getItem, CONDITION_SHORT } from '../../../catalog';
 import { ItemImage } from '../../components/ItemImage';
 import { userHandle } from '../../components/Avatar';
-import { EmptyState, Countdown } from '../../components/ui';
+import { EmptyState } from '../../components/ui';
 import { purchaseCover } from '../../purchasePhoto';
 import { searchHref } from '../../searchUrl';
 import { money, cx, dateShort } from '../../format';
@@ -22,11 +23,11 @@ export default function Purchases() {
   const now = useNow(1000);
   const [f, setF] = useState<F>('all');
   const [q, setQ] = useState('');
-  const live = (p: (typeof purchases)[number]) => (p.status === 'auth_failed' ? 'auth_failed' : statusAt(p.timeline, now));
+  const live = (p: (typeof purchases)[number]) => liveStatus(p, now);
   const shown = purchases.filter((p) => {
     const s = live(p);
     if (q && !p.title.toLowerCase().includes(q.toLowerCase())) return false;
-    if (f === 'transit') return s !== 'delivered' && s !== 'auth_failed';
+    if (f === 'transit') return s !== 'delivered' && s !== 'auth_failed' && s !== 'lost' && s !== 'cancelled';
     if (f === 'unbox') return s === 'delivered' && !p.unboxed;
     if (f === 'delivered') return s === 'delivered';
     if (f === 'returns') return !!p.caseId || p.decision === 'refunded' || p.decision === 'returned';
@@ -107,9 +108,7 @@ export default function Purchases() {
                         'Delivered · ready to unbox'
                       )
                     ) : (
-                      <>
-                        {STATUS_LABEL[s]} · arrives in <Countdown end={p.timeline.delivered} compact />
-                      </>
+                      <ShipStatusText p={p} now={now} />
                     )}
                   </div>
                   <Link to={`/order/${p.id}`} className="line-clamp-2 text-sm font-medium hover:underline">

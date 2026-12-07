@@ -132,7 +132,7 @@ describe('Combined shipping', { timeout: 30_000 }, () => {
       const r = combineShipping([sale, other].map((L) => ({ listingId: L.id, price: L.price, shipping: L.shipping })));
       expect(r.saved).toBe(0);
     }
-    const auth = pickListings((L) => getItem(L.itemId).authEligible && L.price >= AUTH_THRESHOLD && !!combinePolicy(L.sellerId), 1)[0];
+    const auth = pickListings((L) => getItem(L.itemId).authEligible && L.price >= AUTH_THRESHOLD && !isSaleEvent(L) && !!combinePolicy(L.sellerId), 1)[0];
     if (auth) expect(combineBlocker(auth, auth.price)).toMatch(/authentication/);
     const [x] = combinableFromOneSeller(2, 2);
     const y = pickListings((L) => L.sellerId !== x.sellerId && L.format === 'bin' && L.shipping > 0 && !combineBlocker(L, L.price), 1)[0];

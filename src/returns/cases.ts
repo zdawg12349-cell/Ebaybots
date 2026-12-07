@@ -9,6 +9,8 @@ import { caseSellerResponse, caseBuyerClaimText } from '../bots/templates';
 import { ME } from '../sim/auction';
 import { keepPurchase } from '../inventory/inventory';
 import { saleProblem } from '../bots/brain';
+import { reverseDonation } from '../sell/charity';
+import { damagedCondition } from '../shipping/transit';
 
 /*
  * Returns & the BotBay Guarantee.
@@ -43,6 +45,7 @@ export function reviewPurchase(p: Purchase, reason: CaseReason): Review {
   else if (t.scam === 'printout') problem = 'The buyer received a printed photo of the item.';
   else if (t.scam === 'knockoff') problem = 'The item is a counterfeit.';
   else if (t.scam === 'wrong_model') problem = 'A different, cheaper model was sent.';
+  else if (p.transit === 'damaged' && p.status === 'delivered') problem = 'The item was damaged in transit (the carrier’s scans show the parcel was crushed on the way).';
   else if (t.broken && p.condition !== 'PARTS') problem = 'The item does not work, but was not listed for parts.';
   else if (gap >= 1) problem = `The item is in worse condition than listed (${t.condition.replace(/_/g, ' ').toLowerCase()} vs ${p.condition.replace(/_/g, ' ').toLowerCase()}).`;
   else if (undisclosed.length) problem = `Undisclosed missing part${undisclosed.length > 1 ? 's' : ''}: ${undisclosed.join(', ')}.`;
@@ -304,7 +307,7 @@ function refundPurchase(caseId: string, p: Purchase, flagged: boolean): void {
 
 /* ───────────────────────── seller side (a bot opened against the player) ───────────────────────── */
 
-export function openSellerCase(saleId: string, reason: CaseReason, now: number): string {
+export function openSellerCase(saleId: string, reason: CaseReason, now: number, quiet = false): string {
   const sale = useGame.getState().sales.find((x) => x.id === saleId)!;
   const b = getBot(sale.buyerId)!;
   let id = '';
@@ -332,7 +335,7 @@ export function openSellerCase(saleId: string, reason: CaseReason, now: number):
     x.caseId = id;
     s.stats.claimsAgainstMe += 1;
   });
-  notify('case', `⚠️ ${b.handle} opened a return request`, `${CASE_REASON_LABEL[reason]} — ${sale.title}. Respond within 8 minutes.`, `/case/${id}`);
+  if (!quiet) notify('case', `⚠️ ${b.handle} opened a return request`, `${CASE_REASON_LABEL[reason]} — ${sale.title}. Respond within 8 minutes.`, `/case/${id}`);
   return id;
 }
 
@@ -524,6 +527,8 @@ function processSellerCase(c: Case, now: number): void {
         if (i) {
           i.soldAt = undefined;
           i.listingId = undefined;
+          // it comes back in the state the carrier left it in
+          if (sale.transit === 'damaged') i.condition = damagedCondition(i.condition, getItem(i.itemId).fragility);
         }
       }
     });
@@ -531,11 +536,42 @@ function processSellerCase(c: Case, now: number): void {
   }
 }
 
-/** A refunded sale gets its final value fee back in proportion to the refund (full refund → full fee). */
-function creditFeeForRefund(sale: Sale, refunded: number, ref: string): void {
+/**
+ * A refunded sale gets its final value fee back in proportion to the refund (full refund → full
+ * fee), and a charity sale takes back the same share of its donation.
+ */
+export function creditFeeForRefund(sale: Sale, refunded: number, ref: string): void {
   const frac = Math.min(1, refunded / Math.max(0.01, sale.price + sale.shipping));
   const credit = round2(sale.fvf * frac);
   if (credit > 0) addLedger('fee_fvf', credit, `Final value fee credit for refunded order · ${sale.title}`, ref);
+  reverseDonation(sale, frac, ref);
+}
+
+/**
+ * One of the player's parcels arrived damaged and wasn't insured: the buyer asks for a return,
+ * and since the carrier's scans show the damage, BotBay approves it straight away. The buyer
+ * sends it back and gets a full refund; the item comes back to the player in its damaged state.
+ */
+export function openTransitDamageCase(saleId: string, now: number): string {
+  const id = openSellerCase(saleId, 'damaged', now, true);
+  const sale = useGame.getState().sales.find((x) => x.id === saleId)!;
+  useGame.setState((s) => {
+    // the carrier's fault, not the seller's
+    s.stats.claimsAgainstMe = Math.max(0, s.stats.claimsAgainstMe - 1);
+    const c = s.cases.find((x) => x.id === id)!;
+    c.status = 'awaiting_return';
+    c.nextAt = now + (0.4 + Math.random()) * MIN;
+    c.refundAmount = round2(sale.price + sale.shipping);
+    c.decision = { valid: true, note: 'The carrier’s scans show the parcel was damaged in transit.', at: now };
+    pushMsg(
+      c,
+      BOTBAY,
+      `The carrier’s scans show this parcel was damaged in transit. It wasn’t insured, so the buyer will send the item back and get a full refund of ${money(c.refundAmount)} when it arrives. This doesn’t count against your seller level. Tip: add shipping insurance at the label for valuable or fragile items.`,
+      now,
+    );
+  });
+  notify('case', '📦 Your parcel arrived damaged', `${sale.title} was damaged in transit and wasn’t insured. The buyer is sending it back for a full refund.`, `/case/${id}`);
+  return id;
 }
 
 /* ───────────────────────── tick ───────────────────────── */

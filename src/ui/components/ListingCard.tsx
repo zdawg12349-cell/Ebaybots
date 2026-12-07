@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { Link } from 'react-router-dom';
-import { Heart, Truck, RotateCcw, Gavel, Zap, MapPin } from 'lucide-react';
+import { Heart, Truck, RotateCcw, Gavel, Zap, MapPin, Tag, HandHeart } from 'lucide-react';
 import { getItem, CONDITION_SHORT } from '../../catalog';
 import type { Listing, UserListing } from '../../sim/types';
 import { activePromo } from '../../sell/promote';
@@ -13,6 +13,9 @@ import { ItemImage } from './ItemImage';
 import { TopRatedBadge, TopRatedPlusBadge } from './ui';
 import { cx, money, timeLeft, compact, dateShort } from '../format';
 import { AUTH_THRESHOLD } from '../../checkout/checkout';
+import { lowPriceOf } from '../../pricing/lowPrice';
+import { listingCharity } from '../../sell/charity';
+import { pickupOf } from '../../shipping/delivery';
 
 export type CardVariant = 'grid' | 'list' | 'rail';
 
@@ -51,6 +54,13 @@ function ListingCardInner({ L, variant = 'grid', sponsored, sold }: { L: Listing
   const href = `/itm/${L.id}`;
   // the player's Premium promotion: a highlighted card
   const highlight = L.kind === 'user' && !!activePromo(L as UserListing, now)?.highlight;
+  const low = !outcome ? lowPriceOf(L, now) : null;
+  const charity = listingCharity(L);
+  const lowBadge = low && (
+    <span className="badge bg-bb-green-600 text-white" title={`${low.pct}% below the usual ${money(low.usual)} (price + shipping)`} data-testid="low-price">
+      <Tag size={11} aria-hidden /> Low price!
+    </span>
+  );
   const title = (
     <h3 className={cx('line-clamp-2 font-medium text-fg group-hover:underline', variant === 'rail' ? 'text-[13px] leading-snug' : 'text-sm leading-snug')}>
       {sponsored && <span className="mr-1 align-middle text-[10px] font-semibold tracking-wide text-fg-3 uppercase">Sponsored</span>}
@@ -110,6 +120,11 @@ function ListingCardInner({ L, variant = 'grid', sponsored, sold }: { L: Listing
       {mine === 'outbid' && <span className="badge bg-bb-red-600 text-white">Outbid</span>}
       {authOk && variant !== 'rail' && <span className="badge bg-bb-teal-50 text-bb-teal-700 dark:bg-bb-teal/15 dark:text-bb-teal-100">✓ Authenticity Guarantee</span>}
       {L.kind === 'user' && <span className="badge bg-bb-violet-50 text-bb-violet dark:bg-bb-violet/20 dark:text-violet-200">Your listing</span>}
+      {charity && (
+        <span className="badge bg-pink-50 text-pink-700 dark:bg-pink-500/15 dark:text-pink-200" title={`${Math.round(charity.pct * 100)}% of the sale goes to charity`}>
+          <HandHeart size={11} aria-hidden /> Charity
+        </span>
+      )}
     </div>
   );
 
@@ -131,7 +146,13 @@ function ListingCardInner({ L, variant = 'grid', sponsored, sold }: { L: Listing
             {priceBlock}
             {meta}
           </div>
+          {lowBadge}
           {badges}
+          {!outcome && pickupOf(L) && (
+            <div className="inline-flex items-center gap-1 text-xs text-fg-2">
+              <MapPin size={12} aria-hidden /> Local pickup available
+            </div>
+          )}
           {seller && (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-3">
               <span>
@@ -161,6 +182,7 @@ function ListingCardInner({ L, variant = 'grid', sponsored, sold }: { L: Listing
                 <Gavel size={11} /> {timeLeft(left)}
               </span>
             )}
+            {lowBadge}
             {!a && watchers >= 15 && !outcome && (
               <span className="badge bg-bb-red-600 text-white">
                 <Zap size={11} /> {watchers} watching

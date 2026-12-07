@@ -4,6 +4,8 @@ import { getBot } from '../bots/botGen';
 import { distanceKm } from '../bots/locations';
 import { MIN, DAY, round2 } from '../pricing/market';
 import { planShipment, postageCost } from '../shipping/shipping';
+import { freightOnly } from '../shipping/delivery';
+import { insurancePremium, rollTransit, transitOdds, type TransitOdds } from '../shipping/transit';
 import { useGame, simNow, addLedger, notify, toast, money, nextId, gameSalt } from '../store/game';
 import type { SellForm, FeedbackEntry, InventoryItem } from '../store/types';
 import type { UserListing, Truth } from '../sim/types';
@@ -13,6 +15,7 @@ import { sellingLimits } from '../economy/economy';
 import { Rng, hashInts, hashStr, WORLD_SEED } from '../lib/rng';
 import { feedbackComment } from '../bots/templates';
 import { createSale } from '../bots/brain';
+import { CHARITY_PCTS, charityById } from './charity';
 
 export const AUCTION_DURATIONS = [3, 5, 10, 15, 30, 60, 180, 1440]; // sim-minutes
 export const BIN_DURATION_DAYS = 30;
@@ -117,6 +120,10 @@ export function validateSellForm(f: SellForm): SellErrors {
       if (!(fl >= 0.99)) e.relistFloor = 'Enter a lowest price of at least $0.99';
       else if (!(fl < base)) e.relistFloor = `The lowest price must be below your ${f.format === 'bin' ? 'price' : 'starting bid'}`;
     }
+  }
+  if (f.charityId) {
+    if (!charityById(f.charityId)) e.charityId = 'Pick a charity';
+    else if (!CHARITY_PCTS.includes(f.charityPct ?? 0)) e.charityId = 'Pick how much to donate';
   }
   if (!f.freeShipping) {
     const sc = num(f.shippingCost);
@@ -224,6 +231,7 @@ export function createListing(f: SellForm, draftId?: string): { ok: boolean; id?
       priceHistory: [{ t: now, price }],
       closet: !f.invId,
       ...(f.autoRelist ? { relist: { left: f.autoRelist, dropPct: f.relistDrop ?? 0, floor: f.relistDrop && f.relistFloor?.trim() ? round2(num(f.relistFloor)) : 0.99, done: 0 } } : {}),
+      ...(f.charityId && charityById(f.charityId) && f.charityPct ? { charity: { id: f.charityId, pct: f.charityPct } } : {}),
     };
     s.listings.unshift(L);
     if (f.invId) {
@@ -446,7 +454,21 @@ export function labelCostFor(saleId: string): number {
   return postageCost(item, distanceKm(sale.from, sale.to));
 }
 
-export function shipSale(saleId: string): { ok: boolean; error?: string } {
+/** The odds of this parcel going missing or arriving damaged (they decide its insurance premium). */
+export function saleTransitOdds(saleId: string): TransitOdds {
+  const sale = useGame.getState().sales.find((x) => x.id === saleId);
+  if (!sale) return { lost: 0, damaged: 0 };
+  const item = getItem(sale.itemId);
+  return transitOdds(item, { intl: getBot(sale.buyerId)?.city.cc !== 'US', freight: freightOnly(item) });
+}
+
+/** Shipping insurance for this sale: covers the price and shipping the buyer paid. */
+export function insuranceFor(saleId: string): number {
+  const sale = useGame.getState().sales.find((x) => x.id === saleId);
+  return sale ? insurancePremium(sale.price + sale.shipping, saleTransitOdds(saleId)) : 0;
+}
+
+export function shipSale(saleId: string, opts: { insure?: boolean } = {}): { ok: boolean; error?: string } {
   const now = simNow();
   const st = useGame.getState();
   const sale = st.sales.find((x) => x.id === saleId);
@@ -454,6 +476,10 @@ export function shipSale(saleId: string): { ok: boolean; error?: string } {
   const L = st.listings.find((l) => l.id === sale.listingId);
   const item = getItem(sale.itemId);
   const label = labelCostFor(saleId);
+  const insure = opts.insure ?? !!st.settings.autoInsure;
+  const premium = insure ? insuranceFor(saleId) : 0;
+  // what happens on the way is settled now, from a hash the player can't see
+  const transit = rollTransit(saleTransitOdds(saleId), hashStr(sale.id), gameSalt(), 0x5a1e);
   const plan = planShipment({
     seed: sale.id,
     placedAt: now,
@@ -473,13 +499,16 @@ export function shipSale(saleId: string): { ok: boolean; error?: string } {
     x.carrier = plan.carrier;
     x.tracking = plan.tracking;
     x.label = label;
+    if (premium > 0) x.insured = premium;
+    if (transit) x.transit = transit;
     if (late) {
       x.late = true;
       s.stats.lateShipments += 1;
     }
   });
   addLedger('label', -label, `Shipping label · ${sale.title}`, sale.id);
-  toast('Label printed & shipped', `${plan.carrier} · tracking ${plan.tracking}`, 'success');
+  if (premium > 0) addLedger('insurance', -premium, `Shipping insurance · ${sale.title}`, sale.id);
+  toast('Label printed & shipped', `${plan.carrier} · tracking ${plan.tracking}${premium > 0 ? ` · insured for ${money(sale.price + sale.shipping)}` : ''}`, 'success');
   return { ok: true };
 }
 

@@ -9,6 +9,8 @@ import { activePromo } from '../sell/promote';
 import { world, isActive, currentPrice, isUserListing, distanceFromHome, sellerOf, auctionFor } from '../sim/market';
 import { scoreItems, tokenize } from './textIndex';
 import { SLOT_COUNT } from '../sim/world';
+import { lowPriceOf } from '../pricing/lowPrice';
+import { pickupOf } from '../shipping/delivery';
 
 const MODIFIERS: Record<string, (L: Listing) => boolean> = {
   new: (L) => L.condition === 'NEW_IN_BOX' || L.condition === 'NEW_OTHER',
@@ -56,6 +58,8 @@ function passesFilters(L: Listing, f: SearchFilters, now: number, price: number)
   if (f.returns && L.returns !== '30d') return false;
   if (f.refurb && !L.refurbished) return false;
   if (f.sale && !(L.wasPrice > L.price)) return false;
+  if (f.lowPrice && !lowPriceOf(L, now)) return false;
+  if (f.pickup && !pickupOf(L)) return false;
   if (f.auth && !(getItem(L.itemId).authEligible && price >= AUTH_THRESHOLD)) return false;
   if (f.topRated || f.minSellerPct || (f.location && f.location !== 'any')) {
     const s = sellerOf(L);
@@ -177,6 +181,8 @@ export function searchListings(f: SearchFilters, opts: { limit?: number } = {}):
     f.returns ||
     f.refurb ||
     f.sale ||
+    f.lowPrice ||
+    f.pickup ||
     f.auth ||
     f.topRated ||
     f.minSellerPct ||

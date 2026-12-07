@@ -9,7 +9,8 @@ import { ItemImage } from '../components/ItemImage';
 import { SuccessCheck } from '../components/Confetti';
 import { EmptyState, AuthBadge } from '../components/ui';
 import { purchaseCover } from '../purchasePhoto';
-import { STATUS_LABEL, statusAt } from '../../shipping/shipping';
+import { STATUS_LABEL, liveStatus } from '../../shipping/shipping';
+import { DELIVERY_LABEL } from '../../shipping/delivery';
 import { useTitle } from '../hooks';
 import { money, dateTime, maskEmail, timeLeft } from '../format';
 
@@ -50,7 +51,7 @@ export default function OrderConfirmation() {
 
       <section className="card divide-y divide-line">
         {purchases.map((p) => {
-          const st = statusAt(p.timeline, now);
+          const st = liveStatus(p, now);
           return (
             <div key={p.id} className="flex flex-wrap items-center gap-4 p-5">
               <ItemImage desc={purchaseCover(p)} alt="" localOnly className="h-20 w-20 shrink-0 rounded-xl" />
@@ -60,12 +61,13 @@ export default function OrderConfirmation() {
                   {CONDITION_SHORT[p.condition]} · Seller: {userHandle(p.sellerId)} · {money(p.price)}
                   {p.shipping ? ` + ${money(p.shipping)} shipping` : ' · Free shipping'}
                   {p.combined && ` (combined: saved ${money(p.combined.saved)})`}
+                  {p.volume && ` · volume discount ${Math.round(p.volume.rate * 100)}% (saved ${money(p.volume.saved)})`}
+                  {p.delivery && p.delivery !== 'standard' && ` · ${DELIVERY_LABEL[p.delivery]}`}
+                  {p.pickup && ` · ${p.pickup.place}, ${p.pickup.km} km`}
                 </div>
                 <div className="mt-1 flex items-center gap-2 text-xs">
                   <span className="font-semibold text-bb-teal">{STATUS_LABEL[st]}</span>
-                  <span className="text-fg-3">
-                    {p.carrier} · {p.tracking}
-                  </span>
+                  <span className="text-fg-3">{p.pickup ? 'Collect it from the seller once it’s ready' : `${p.carrier} · ${p.tracking}`}</span>
                   {p.auth && <AuthBadge small />}
                 </div>
               </div>
@@ -104,10 +106,22 @@ export default function OrderConfirmation() {
             <span className="text-fg-2">Subtotal</span>
             <span>{money(order.subtotal)}</span>
           </div>
+          {!!order.volumeSaved && (
+            <div className="flex justify-between text-bb-green">
+              <span>Volume discount</span>
+              <span>−{money(order.volumeSaved)}</span>
+            </div>
+          )}
           <div className="flex justify-between">
             <span className="text-fg-2">Shipping</span>
             <span>{order.shipping ? money(order.shipping) : 'Free'}</span>
           </div>
+          {!!order.speedFees && (
+            <div className="flex justify-between text-xs text-fg-3">
+              <span>incl. faster shipping</span>
+              <span>{money(order.speedFees)}</span>
+            </div>
+          )}
           {!!order.combinedSaved && (
             <div className="flex justify-between text-bb-green">
               <span>Combined shipping saved</span>

@@ -18,14 +18,17 @@ const TYPE_LABEL: Record<LedgerType, string> = {
   label: 'Shipping label',
   reward: 'Reward',
   bonus: 'Bonus',
+  insurance: 'Shipping insurance',
+  donation: 'Charity donation',
 };
 
 const GROUPS: { id: string; label: string; types: LedgerType[] | null }[] = [
   { id: 'all', label: 'All', types: null },
   { id: 'in', label: 'Money in', types: ['sale', 'refund_in', 'reward', 'bonus', 'start'] },
   { id: 'out', label: 'Purchases', types: ['purchase'] },
-  { id: 'fees', label: 'Fees & labels', types: ['fee_fvf', 'fee_promo', 'label'] },
+  { id: 'fees', label: 'Fees & labels', types: ['fee_fvf', 'fee_promo', 'label', 'insurance'] },
   { id: 'refunds', label: 'Refunds', types: ['refund_in', 'refund_out'] },
+  { id: 'charity', label: 'Charity', types: ['donation'] },
 ];
 
 function csvCell(s: string | number): string {

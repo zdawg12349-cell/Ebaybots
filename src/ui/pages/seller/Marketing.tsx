@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Megaphone, Send, Percent, Plane } from 'lucide-react';
+import { Megaphone, Send, Percent, Plane, ShoppingBag } from 'lucide-react';
+import { ORDER_DISCOUNTS } from '../../../pricing/volume';
 import { useGame, toast } from '../../../store/game';
 import { useNow } from '../../../store/clock';
 import { revisePrice } from '../../../sell/sell';
@@ -18,6 +19,8 @@ export default function Marketing() {
   const listings = useGame((s) => s.listings);
   const sales = useGame((s) => s.sales);
   const vacation = useGame((s) => s.settings.vacation);
+  const orderDiscount = useGame((s) => s.settings.orderDiscount ?? 0);
+  const multiSales = sales.filter((s) => s.volume && s.status !== 'cancelled').length;
   const [watch, setWatch] = useState<UserListing | null>(null);
   const [markdown, setMarkdown] = useState(false);
   const [mdPct, setMdPct] = useState(10);
@@ -146,6 +149,34 @@ export default function Marketing() {
           </button>
         </section>
       </div>
+
+      <section className="card p-5" aria-labelledby="h-orderdisc">
+        <h2 id="h-orderdisc" className="mb-2 flex items-center gap-2 font-bold">
+          <ShoppingBag size={17} className="text-bb-green" /> Order discount (volume pricing)
+        </h2>
+        <p className="mb-3 text-sm text-fg-2">
+          “Buy 2+, save N%” on your Buy It Now listings. A bot that buys one of your items may add a second one from the same category to the order if it’s worth it to them at the discount; both items
+          then sell at the discounted price. It costs you that % on both items, so use it to move more stock, not on every listing.
+        </p>
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Order discount">
+          {ORDER_DISCOUNTS.map((p) => (
+            <button
+              key={p}
+              className={cx('chip', orderDiscount === p && 'chip-on')}
+              aria-pressed={orderDiscount === p}
+              onClick={() => {
+                useGame.setState((s) => {
+                  s.settings.orderDiscount = p;
+                });
+                toast(p ? `Order discount on: buy 2+, save ${p}%` : 'Order discount off', undefined, 'success');
+              }}
+            >
+              {p ? `Buy 2+, save ${p}%` : 'Off'}
+            </button>
+          ))}
+        </div>
+        {multiSales > 0 && <p className="mt-2 text-xs text-fg-3">{multiSales} items sold with your order discount so far.</p>}
+      </section>
 
       <section className="card p-5">
         <Toggle

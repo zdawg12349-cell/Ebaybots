@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Truck, Printer, MessageSquare, Star, AlertTriangle, Check, Clock, Copy, ShieldAlert, ThumbsUp, ThumbsDown, Minus } from 'lucide-react';
+import { Truck, Printer, MessageSquare, Star, AlertTriangle, Check, Clock, Copy, ShieldAlert, ShieldCheck, ThumbsUp, ThumbsDown, Minus, PackageX, HandHeart } from 'lucide-react';
 import { useGame, toast } from '../../../store/game';
 import { useNow } from '../../../store/clock';
-import { shipSale, labelCostFor, leaveBuyerFeedback } from '../../../sell/sell';
+import { shipSale, labelCostFor, leaveBuyerFeedback, insuranceFor } from '../../../sell/sell';
+import { charityById } from '../../../sell/charity';
 import { getBot } from '../../../bots/botGen';
 import { getItem, CONDITION_LABEL, CONDITION_RANK } from '../../../catalog';
 import { planShipment } from '../../../shipping/shipping';
@@ -32,6 +33,7 @@ export default function SaleDetail() {
     sale ? s.feedback.find((f) => f.to === ME && f.role === 'seller' && (f.saleId === sale.id || [`fb${sale.id}`, `fbneg${sale.id}`, `fbx${sale.id}`].includes(f.id))) : undefined,
   );
   const [ship, setShip] = useState(false);
+  const [insure, setInsure] = useState(() => !!useGame.getState().settings.autoInsure);
   const [contact, setContact] = useState(false);
   useTitle(sale ? `Order: ${sale.title}` : 'Order');
 
@@ -60,14 +62,16 @@ export default function SaleDetail() {
   const left = sale.shipBy - now;
   const overstated = CONDITION_RANK[sale.claimedCondition] > CONDITION_RANK[sale.trueCondition];
   const label = sale.label || labelCostFor(sale.id);
-  const profit = sale.net - label - sale.costBasis;
+  const premium = sale.status === 'awaiting_shipment' ? insuranceFor(sale.id) : (sale.insured ?? 0);
+  const paidIns = sale.insured ?? 0;
+  const profit = sale.net - label - paidIns - sale.costBasis;
   const steps = [
     { label: 'Sold', at: sale.soldAt, done: true },
     { label: 'Shipped', at: sale.shippedAt, done: !!sale.shippedAt },
     { label: 'Delivered', at: sale.deliveredAt, done: !!sale.deliveredAt || sale.status === 'completed' || sale.status === 'claim' || sale.status === 'returned' },
     { label: 'Completed', at: undefined, done: sale.status === 'completed' },
   ];
-  const broken = sale.status === 'cancelled' || sale.status === 'returned';
+  const broken = sale.status === 'cancelled' || sale.status === 'returned' || sale.status === 'lost';
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -138,6 +142,19 @@ export default function SaleDetail() {
       {sale.status === 'cancelled' && (
         <div className="flex items-start gap-2 rounded-2xl bg-bb-red/10 p-4 text-sm text-bb-red">
           <ShieldAlert size={18} className="mt-0.5 shrink-0" /> This order was cancelled and the buyer was refunded. Fees were credited back.
+        </div>
+      )}
+
+      {sale.status === 'lost' && (
+        <div className="flex items-start gap-2 rounded-2xl bg-bb-red/10 p-4 text-sm text-bb-red" data-testid="sale-lost">
+          <PackageX size={18} className="mt-0.5 shrink-0" /> {sale.carrier} lost this parcel in transit. It wasn’t insured, so the buyer was refunded {money(sale.price + sale.shipping)} and your final
+          value fee was credited back. The label cost isn’t refunded.
+        </div>
+      )}
+      {sale.insured && (sale.notified.includes('lost') || sale.notified.includes('damaged')) && (
+        <div className="flex items-start gap-2 rounded-2xl bg-bb-green/10 p-4 text-sm text-bb-green" data-testid="sale-covered">
+          <ShieldCheck size={18} className="mt-0.5 shrink-0" /> This parcel was {sale.notified.includes('lost') ? 'lost' : 'damaged'} in transit. Your shipping insurance refunded the buyer, so you
+          keep the sale.
         </div>
       )}
 
@@ -279,9 +296,19 @@ export default function SaleDetail() {
               <Row k="Buyer paid" v={money(sale.price + sale.shipping)} strong />
               <Row k="Final value fee (13%)" v={`−${money(sale.fvf)}`} muted />
               {sale.promoFee > 0 && <Row k="Promoted listing fee" v={`−${money(sale.promoFee)}`} muted />}
+              {sale.donation && (
+                <Row k={`Donation to ${charityById(sale.donation.charity)?.name ?? 'charity'} (${Math.round(sale.donation.pct * 100)}%)`} v={`−${money(sale.donation.amount)}`} muted />
+              )}
               <Row k={sale.label ? 'Shipping label' : 'Shipping label (est.)'} v={`−${money(label)}`} muted />
+              {paidIns > 0 && <Row k="Shipping insurance" v={`−${money(paidIns)}`} muted />}
               <div className="my-1 border-t border-line" />
-              <Row k="You earn" v={money(sale.net - label)} strong />
+              <Row k="You earn" v={money(sale.net - label - paidIns)} strong />
+              {sale.volume && <p className="text-xs text-fg-3">Sold with your {Math.round(sale.volume.rate * 100)}% order discount, together with another item.</p>}
+              {sale.donation && (
+                <p className="flex items-start gap-1 text-xs text-pink-700 dark:text-pink-200">
+                  <HandHeart size={12} className="mt-0.5 shrink-0" /> The final value fee was credited on the donated part.
+                </p>
+              )}
               {sale.invId && (
                 <>
                   <Row k="You paid for it" v={`−${money(sale.costBasis)}`} muted />
@@ -309,12 +336,12 @@ export default function SaleDetail() {
             <button
               className="btn-primary"
               onClick={() => {
-                const r = shipSale(sale.id);
+                const r = shipSale(sale.id, { insure });
                 if (!r.ok) toast('Couldn’t ship', r.error, 'error');
                 setShip(false);
               }}
             >
-              <Truck size={15} /> Buy label & ship · {money(label)}
+              <Truck size={15} /> Buy label & ship · {money(label + (insure ? premium : 0))}
             </button>
           </>
         }
@@ -330,6 +357,16 @@ export default function SaleDetail() {
             </div>
             <div>WEIGHT: {getItem(sale.itemId).weight.toFixed(2)} kg</div>
           </div>
+          <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-line p-3">
+            <input type="checkbox" className="mt-0.5" checked={insure} onChange={(e) => setInsure(e.target.checked)} />
+            <span>
+              <span className="font-semibold">Add shipping insurance · {money(premium)}</span>
+              <span className="block text-xs text-fg-3">
+                If the parcel is lost or arrives damaged, the insurer refunds the buyer (up to {money(sale.price + sale.shipping)}) and you keep the sale. Without it, you refund the buyer yourself.
+                About 1 in 100 parcels has a problem; fragile items and international buyers more often.
+              </span>
+            </span>
+          </label>
           <p className="text-xs text-fg-3">The label is paid from your balance. Pickup is instant.</p>
         </div>
       </Modal>

@@ -1,6 +1,8 @@
 import { Link, useNavigate } from 'react-router-dom';
-import { ShoppingCart, Trash2, Bookmark, BookmarkMinus, Lock, AlertCircle, ShieldCheck, Package } from 'lucide-react';
-import { combinePolicy, combineShipping } from '../../shipping/combined';
+import { ShoppingCart, Trash2, Bookmark, BookmarkMinus, Lock, AlertCircle, ShieldCheck, Package, Percent, MapPin } from 'lucide-react';
+import { combinePolicy } from '../../shipping/combined';
+import { priceOrder } from '../../checkout/pricing';
+import { volumeEligible, volumePolicy } from '../../pricing/volume';
 import { cartRows, removeFromCart, toggleSaveForLater, type CartRow } from '../../sim/actions';
 import { sellerOf } from '../../sim/market';
 import { useGame } from '../../store/game';
@@ -25,9 +27,10 @@ export default function CartPage() {
   const saved = rows.filter((r) => r.saved);
   const payable = active.filter((r) => r.available);
   const subtotal = round2(payable.reduce((a, r) => a + r.price, 0));
-  const combined = combineShipping(payable.map((r) => ({ listingId: r.listing.id, price: r.price, shipping: r.shipping })));
-  const shipping = round2(combined.lines.reduce((a, l) => a + l.shipping, 0));
-  const total = round2(subtotal + shipping);
+  const priced = priceOrder(payable.map((r) => ({ listingId: r.listing.id, price: r.price, shipping: r.shipping })));
+  const combined = { groups: priced.combinedGroups, saved: priced.combinedSaved };
+  const shipping = round2(priced.lines.reduce((a, l) => a + l.shipping, 0));
+  const total = round2(subtotal - priced.volumeSaved + shipping);
   const groups = new Map<string, CartRow[]>();
   for (const r of active) {
     const k = r.listing.sellerId;
@@ -56,6 +59,10 @@ export default function CartPage() {
           const s = sellerOf(list[0].listing);
           const policy = combinePolicy(sid);
           const g = combined.groups.find((x) => x.sellerId === sid);
+          const vol = volumePolicy(sid);
+          const vg = priced.volumeGroups.find((x) => x.sellerId === sid);
+          const volCount = list.filter((r) => !r.locked && volumeEligible(r.listing)).length;
+          const pk = priced.sellers.find((x) => x.sellerId === sid)?.pickup;
           return (
             <section key={sid} className="card overflow-hidden">
               <div className="flex items-center gap-2 border-b border-line bg-surface-2 px-5 py-3 text-sm">
@@ -90,6 +97,39 @@ export default function CartPage() {
                   )}
                 </div>
               )}
+              {vol && volCount > 0 && (
+                <div
+                  role="note"
+                  aria-label="Volume discount"
+                  className={cx('flex items-start gap-2 border-t border-line px-5 py-3 text-xs', vg ? 'bg-green-50 text-fg dark:bg-green-500/10' : 'text-fg-2')}
+                >
+                  <Percent size={14} className={cx('mt-0.5 shrink-0', vg ? 'text-bb-green' : 'text-fg-3')} />
+                  {vg ? (
+                    <span>
+                      <strong>Volume discount:</strong> {vg.listingIds.length} items, {Math.round(vg.rate * 100)}% off each, saving {money(vg.saved)}.
+                      {vg.listingIds.length === 2 && ` Add one more of their items to save ${Math.round(vol.three * 100)}%.`}
+                    </span>
+                  ) : (
+                    <span>
+                      <strong>
+                        Buy 2, save {Math.round(vol.two * 100)}% · Buy 3+, save {Math.round(vol.three * 100)}%
+                      </strong>{' '}
+                      on this seller’s Buy It Now items.{' '}
+                      <Link to={`/usr/${sid}`} className="link">
+                        See their other items
+                      </Link>
+                    </span>
+                  )}
+                </div>
+              )}
+              {pk && (
+                <div role="note" aria-label="Local pickup" className="flex items-start gap-2 border-t border-line px-5 py-3 text-xs text-fg-2">
+                  <MapPin size={14} className="mt-0.5 shrink-0 text-fg-3" />
+                  <span>
+                    Local pickup available at checkout: {pk.place}, {pk.km} km from you. Collect it yourself and pay no shipping.
+                  </span>
+                </div>
+              )}
             </section>
           );
         })}
@@ -110,6 +150,12 @@ export default function CartPage() {
             <span className="text-fg-2">Items ({payable.length})</span>
             <span className="tabular-nums">{money(subtotal)}</span>
           </div>
+          {priced.volumeSaved > 0 && (
+            <div className="flex justify-between text-sm text-bb-green">
+              <span>Volume discount</span>
+              <span className="tabular-nums">−{money(priced.volumeSaved)}</span>
+            </div>
+          )}
           <div className="flex justify-between text-sm">
             <span className="text-fg-2">Shipping</span>
             <span className="tabular-nums">{shipping ? money(shipping) : 'Free'}</span>

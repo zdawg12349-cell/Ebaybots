@@ -18,7 +18,9 @@ import { recordSales } from '../store/live';
 import { botQuestion, botOfferMessage, offerResponseText, feedbackComment, botReplyToAnswer } from './templates';
 import { botMessage } from '../sim/actions';
 import { shipSale, buyerPaidMessage, autoRelist } from '../sell/sell';
-import { openSellerCase } from '../returns/cases';
+import { openSellerCase, openTransitDamageCase, creditFeeForRefund } from '../returns/cases';
+import { charityBoost, charityById, charitySplit, reverseDonation } from '../sell/charity';
+import { LOST_AFTER } from '../shipping/tracker';
 import { SLOT_COUNT } from '../sim/world';
 
 /*
@@ -115,6 +117,11 @@ export function valuationFor(L: UserListing, now: number): Valuation {
     v.factors.push({ label: 'Top Rated Plus', mult: 1.02 });
     v.value = round2(v.value * 1.02);
   }
+  const boost = L.charity && charityById(L.charity.id) ? charityBoost(L.charity.pct) : 0;
+  if (boost > 0) {
+    v.factors.push({ label: 'Charity listing', mult: round2(1 + boost) });
+    v.value = round2(v.value * (1 + boost));
+  }
   const pull = dealPullFor(L.itemId, L.condition, now);
   if (pull !== null) {
     // the same item is on Daily Deals: what shoppers would pay for it all-in, less this listing's shipping
@@ -140,12 +147,19 @@ function expDelay(r: Rng, perMin: number): number {
 
 /* ───────────────────────── sales ───────────────────────── */
 
-export function createSale(listingId: string, buyerId: string, price: number, via: Sale['via'], t: number): string | null {
+export function createSale(listingId: string, buyerId: string, price: number, via: Sale['via'], t: number, volume?: Sale['volume']): string | null {
   const st = useGame.getState();
   const L = st.listings.find((l) => l.id === listingId);
   if (!L || L.status !== 'active') return null;
   const buyer = getBot(buyerId)!;
   const fees = sellerFees(price, L.shipping, 0, isTopRatedPlus(L) ? TRP_DISCOUNT : 0);
+  // a charity listing gives its share of the price away, and the fee is credited on that part
+  const charity = L.charity && L.charity.pct > 0 && charityById(L.charity.id) ? L.charity : null;
+  const split = charity ? charitySplit(round2(price), L.shipping, fees.fvf, charity.pct) : null;
+  if (split) {
+    fees.net = round2(fees.net + fees.fvf - split.fvf - split.donation);
+    fees.fvf = split.fvf;
+  }
   const inv = L.invId ? st.inventory.find((i) => i.id === L.invId) : null;
   const to: Place = {
     lat: buyer.city.lat,
@@ -179,6 +193,8 @@ export function createSale(listingId: string, buyerId: string, price: number, vi
     tracking: '',
     via,
     promoted: L.promoted,
+    ...(volume ? { volume } : {}),
+    ...(charity && split ? { donation: { charity: charity.id, pct: charity.pct, amount: split.donation } } : {}),
   };
   useGame.setState((s) => {
     const x = s.listings.find((l) => l.id === listingId)!;
@@ -195,7 +211,8 @@ export function createSale(listingId: string, buyerId: string, price: number, vi
     }
   });
   addLedger('sale', round2(price + L.shipping), `Sold: ${L.title} → ${buyer.handle}`, saleId);
-  addLedger('fee_fvf', -fees.fvf, `Final value fee (13%) · ${L.title}`, saleId);
+  addLedger('fee_fvf', -fees.fvf, `Final value fee (13%${split ? ', credited on the donated part' : ''}) · ${L.title}`, saleId);
+  if (charity && split && split.donation > 0) addLedger('donation', -split.donation, `Donation to ${charityById(charity.id)!.name} (${Math.round(charity.pct * 100)}%) · ${L.title}`, saleId);
   recordSales([{ itemId: L.itemId, ev: { t, price: sale.price, cond: L.condition, src: 'me' } }]);
   notify('sold', `💰 You sold it! ${money(price)}`, `${L.title} sold to ${buyer.handle}. Ship it within ${L.handlingMin + 6} minutes.`, `/sale/${saleId}`);
   if (useGame.getState().settings.autoShip) shipSale(saleId);
@@ -372,9 +389,11 @@ function advanceListing(L: UserListing, from: number, to: number): void {
   const promo = promoReach(L, from);
   const appeal = appealOf(L, v, from);
   const fresh = from - L.start < 10 * MIN ? 1.4 : 1;
+  // charity listings get a little extra attention
+  const giving = L.charity && L.charity.pct > 0 ? 1.15 : 1;
 
   // views & watchers
-  const { views: newViews, watchers: watchAdds } = lookers(L, appeal, promo * fresh, dtMin, r);
+  const { views: newViews, watchers: watchAdds } = lookers(L, appeal, promo * fresh * giving, dtMin, r);
   if (newViews || watchAdds.length) {
     useGame.setState((s) => {
       const x = s.listings.find((l) => l.id === L.id)!;
@@ -481,7 +500,7 @@ function advanceBin(L: UserListing, v: Valuation, from: number, to: number, appe
       const b = pool[Math.floor(r.next() * pool.length)];
       const wtp = willingnessToPay(b, v, r, b.interests.includes(item.topId));
       if (wtp >= L.price + L.shipping * 0.5) {
-        createSale(L.id, b.id, L.price, 'bin', tBuy);
+        if (!multiBuy(L, b, tBuy, r)) createSale(L.id, b.id, L.price, 'bin', tBuy);
         return;
       }
     }
@@ -490,6 +509,34 @@ function advanceBin(L: UserListing, v: Valuation, from: number, to: number, appe
     const b = pool[Math.floor(r.next() * pool.length)];
     botOffer(L, b, willingnessToPay(b, v, r, b.interests.includes(item.topId)), tOffer, r);
   }
+}
+
+/**
+ * The player's order discount ("Buy 2+, save N%"): a bot that's buying one of their Buy It Now
+ * items looks at their other ones, and if a second is worth it to them at the discount they buy
+ * both in one order, each at the discounted price. True if it did.
+ */
+export function multiBuy(L: UserListing, b: Bot, t: number, r: Rng): boolean {
+  const pct = useGame.getState().settings.orderDiscount ?? 0;
+  if (!(pct > 0) || L.format !== 'bin') return false;
+  const rate = pct / 100;
+  const topId = getItem(L.itemId).topId;
+  const others = useGame
+    .getState()
+    .listings.filter((x) => x.id !== L.id && x.status === 'active' && x.format === 'bin' && !x.closet && t >= x.start && getItem(x.itemId).topId === topId)
+    .slice(0, 12);
+  for (const M of others) {
+    const vm = valuationFor(M, t);
+    const wtp = willingnessToPay(b, vm, r, b.interests.includes(topId));
+    if (wtp >= M.price * (1 - rate) + M.shipping * 0.5 && r.chance(0.7)) {
+      const a = createSale(L.id, b.id, round2(L.price * (1 - rate)), 'bin', t, { rate, with: `s${M.id}` });
+      if (!a) return false;
+      createSale(M.id, b.id, round2(M.price * (1 - rate)), 'bin', t, { rate, with: a });
+      notify('sold', `🛍️ ${b.handle} bought 2 items with your ${pct}% order discount`, `${L.title} + ${M.title}`, '/sh/orders');
+      return true;
+    }
+  }
+  return false;
 }
 
 /** A bot makes an offer on the player's fixed-price listing. True if it ended in a sale. */
@@ -708,6 +755,10 @@ export function processSales(now: number, offlineGap = 0): void {
       continue;
     }
     if (sale.status === 'shipped' && sale.deliverAt && now >= sale.deliverAt) {
+      if (sale.transit === 'lost') {
+        if (now >= sale.deliverAt + LOST_AFTER) saleLost(sale);
+        continue;
+      }
       useGame.setState((s) => {
         const x = s.sales.find((y) => y.id === sale.id)!;
         x.status = 'delivered';
@@ -773,8 +824,55 @@ function leaveBuyerFeedbackFor(saleId: string, now: number): void {
   if (added) notify('feedback', rating === 'positive' ? `⭐ Positive feedback from ${buyer.handle}` : `Neutral feedback from ${buyer.handle}`, sale.title, '/my/feedback');
 }
 
+/** The carrier lost one of the player's parcels: insurance covers it, otherwise the buyer is refunded. */
+function saleLost(sale: Sale): void {
+  const buyer = getBot(sale.buyerId);
+  if (sale.insured) {
+    useGame.setState((s) => {
+      const x = s.sales.find((y) => y.id === sale.id)!;
+      x.status = 'completed';
+      x.notified.push('lost');
+    });
+    notify(
+      'shipping',
+      '📭 Parcel lost — covered by your insurance',
+      `${sale.carrier} lost ${sale.title}. The insurer refunded ${buyer ? buyer.handle : 'the buyer'}, so you keep the sale.`,
+      `/sale/${sale.id}`,
+    );
+    return;
+  }
+  const amt = round2(sale.price + sale.shipping);
+  addLedger('refund_out', -amt, `Parcel lost in transit — buyer refunded · ${sale.title}`, sale.id);
+  creditFeeForRefund(sale, amt, sale.id);
+  useGame.setState((s) => {
+    const x = s.sales.find((y) => y.id === sale.id)!;
+    x.status = 'lost';
+    x.notified.push('lost');
+  });
+  notify(
+    'shipping',
+    '📭 Parcel lost in transit',
+    `${sale.carrier} lost ${sale.title}. It wasn’t insured, so ${buyer ? buyer.handle : 'the buyer'} was refunded ${money(amt)} (your fee was credited back). Add shipping insurance at the label to be covered next time.`,
+    `/sale/${sale.id}`,
+  );
+}
+
 function inspectDelivery(sale: Sale, r: Rng, now: number): void {
   const buyer = getBot(sale.buyerId)!;
+  if (sale.transit === 'damaged') {
+    if (sale.insured) {
+      // the insurer pays the buyer back for the damage; the sale stands
+      useGame.setState((s) => {
+        const x = s.sales.find((y) => y.id === sale.id)!;
+        x.status = 'completed';
+        x.notified.push('damaged');
+      });
+      notify('shipping', '📦 Arrived damaged — covered by your insurance', `${sale.title} was damaged on the way. The insurer refunded ${buyer.handle}, so you keep the sale.`, `/sale/${sale.id}`);
+      return;
+    }
+    openTransitDamageCase(sale.id, now);
+    return;
+  }
   const prob = saleProblem(sale);
   let claimP = 0;
   if (prob.kind === 'scam') claimP = 0.97;
@@ -844,6 +942,7 @@ export function cancelSale(saleId: string, why: string): void {
   });
   addLedger('refund_out', -round2(sale.price + sale.shipping), `Cancelled order refunded · ${sale.title}`, saleId);
   addLedger('fee_fvf', round2(sale.fvf + sale.promoFee), `Fee credit for cancelled order · ${sale.title}`, saleId);
+  reverseDonation(sale, 1, saleId);
   notify('sold', 'Order cancelled', `${why} ${buyer ? buyer.handle : 'The buyer'} was refunded and left negative feedback.`, '/sh/orders');
 }
 

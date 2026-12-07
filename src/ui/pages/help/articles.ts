@@ -119,6 +119,14 @@ export const ARTICLES: HelpArticle[] = [
       'sale',
       'limit',
       'stock',
+      'low price',
+      'cheap',
+      'bargain',
+      'volume discount',
+      'buy 2',
+      'multi-buy',
+      'charity',
+      'donation',
     ],
     sections: [
       {
@@ -170,6 +178,40 @@ export const ARTICLES: HelpArticle[] = [
           },
           {
             p: `Everyone sees those prices, so shoppers won’t pay much more than a deal’s price for the same item anywhere else, yours included, while the deal is on. After it ends, prices for that item take about ${Math.round(DEAL_ECHO / 86_400_000)} days to recover. Deals are great for buying things you want, not for quick flips: the Sell page warns you when an item you’re listing is on Daily Deals.`,
+          },
+        ],
+      },
+      {
+        h: '“Low price!” listings',
+        blocks: [
+          {
+            p: 'A green **Low price!** label marks Buy It Now listings whose price with shipping is at least 15% below what that item usually sells for in that condition. The listing page tells you how far below and what the usual price is. In search, tick **Show only › Low price** (or the “Low price” chip) to see just those.',
+          },
+          {
+            note: 'The label only looks at the price. A price far below the going rate is also what many scams look like, so still check the seller’s feedback, the photos and the description before you buy.',
+            tone: 'warn',
+          },
+        ],
+      },
+      {
+        h: 'Volume discounts (buy 2, save more)',
+        blocks: [
+          {
+            p: 'Some sellers run a volume discount, such as **“Buy 2, save 5% · Buy 3+, save 10%”**. Their listings and your cart say so. Put two or more of that seller’s Buy It Now items in your cart and check out together: every one of them gets the discount on its item price (not on shipping). The cart and checkout show the saving.',
+          },
+          {
+            ul: [
+              'Items on a seller-run sale (Daily Deals), auctions you won, accepted offers and items that go through authentication keep their own price and don’t count.',
+              'Discounts go up to 12%. A refund pays back the discounted price you actually paid.',
+            ],
+          },
+        ],
+      },
+      {
+        h: 'Charity listings',
+        blocks: [
+          {
+            p: 'A pink **Charity** badge means the seller gives part of the sale price (10% to 100%) to a charity. The listing page names the charity and the share. You pay the normal price; the charities are made up for the game.',
           },
         ],
       },
@@ -431,6 +473,16 @@ export const ARTICLES: HelpArticle[] = [
       'multiple items',
       'same seller',
       'one package',
+      'expedited',
+      'one-day',
+      'faster',
+      'next day',
+      'local pickup',
+      'pick up',
+      'collect',
+      'lost',
+      'damaged',
+      'missing package',
     ],
     sections: [
       {
@@ -469,6 +521,51 @@ export const ARTICLES: HelpArticle[] = [
               'A listing tells you if its seller combines shipping, with a link to their other items. Your cart shows the saving for each seller, and checkout takes it off the order total.',
               '**Doesn’t combine:** items on a seller-run sale (Daily Deals), items that go through the authentication center, and free-shipping items (there’s nothing to take off, and they don’t make the others free).',
               'The package leaves when the slowest item in it is ready. Refunds pay back what you actually paid for an item, discounted shipping included.',
+            ],
+          },
+        ],
+      },
+      {
+        h: 'Faster shipping: Expedited and One-day',
+        blocks: [
+          {
+            p: 'At checkout, each seller’s items have a **Delivery** box. Pick **Standard** (what the listing includes), **Expedited** (less time in transit) or **One-day** (the seller hands it over almost straight away and it flies). Each option shows its extra cost and about how long it takes. The listing page shows the prices too, under “Faster shipping at checkout”.',
+          },
+          {
+            ul: [
+              'The upgrade is priced from the postage for the package and the distance, and is charged once per package (items shipping combined share it).',
+              'Big, heavy items only go by freight, and sellers outside the US can’t do One-day.',
+              'The upgrade is part of what you paid for shipping, so a full refund pays it back.',
+            ],
+          },
+        ],
+      },
+      {
+        h: 'Local pickup',
+        blocks: [
+          {
+            p: 'Some sellers within **100 km of your home** let you collect the item yourself, for free. The listing says “Local pickup available” (search can show only those: **Show only › Local pickup**). Choose **Local pickup** in the seller’s Delivery box at checkout and you pay no shipping.',
+          },
+          {
+            ul: [
+              'Your order page shows when it will be ready. Once it is, you have **2 hours** to press **I picked it up**, then unbox it as usual.',
+              'Don’t collect it in time and the seller cancels and refunds you in full.',
+              'Scammers and sketchy sellers never offer pickup, and items on a seller-run sale or that go through authentication ship only.',
+            ],
+          },
+        ],
+      },
+      {
+        h: 'Lost or damaged packages',
+        blocks: [
+          {
+            p: 'Now and then (about 1 in 100) a parcel is lost on the way or the item gets damaged. Fragile items, international parcels and sellers who pack badly have more trouble.',
+          },
+          {
+            ul: [
+              '**Lost:** tracking stops updating and the order shows “Running late”. Shortly after it was due, the carrier declares it lost and the Money Back Guarantee **refunds you in full** automatically.',
+              '**Damaged:** it arrives with a carrier note and the item in worse shape. Open a return with **Arrived damaged**: it’s covered, and you get a full refund when you send it back.',
+              'Selling? See [shipping insurance](/help/selling).',
             ],
           },
         ],
@@ -758,6 +855,13 @@ export const ARTICLES: HelpArticle[] = [
       'bulk',
       'list in bulk',
       'many items',
+      'insurance',
+      'insure',
+      'lost parcel',
+      'order discount',
+      'volume pricing',
+      'charity',
+      'donate',
       'relist',
       'automatic relist',
       'auto relist',
@@ -839,6 +943,37 @@ export const ARTICLES: HelpArticle[] = [
           },
           {
             p: 'Bots also ask questions, send offers and sometimes open return requests. Answer buyer questions and manage offers in [Seller Hub](/sh). You have **8 minutes** to respond to a return request against you: accept it, offer a partial refund, or ask BotBay to decide. BotBay rules for whichever side the item’s true condition supports.',
+          },
+        ],
+      },
+      {
+        h: 'Shipping insurance',
+        blocks: [
+          {
+            p: 'When you print a label (the **Print label** button on an order), tick **Add shipping insurance**. It costs a little more than the expected cost of what it covers: about 1–3% of the order, at least $0.99. On the [Orders](/sh/orders) page you can turn on **Add shipping insurance to every label**.',
+          },
+          {
+            ul: [
+              '**Insured** and the parcel is lost or arrives damaged: the insurer refunds the buyer and **you keep the sale**, exactly as if it had arrived.',
+              '**Not insured, lost:** the buyer is refunded from your balance (BotBay’s 13% cut comes back to you; the label doesn’t).',
+              '**Not insured, damaged:** the buyer sends it back for a full refund, and the item returns to your inventory in its damaged condition. Neither counts against you.',
+            ],
+          },
+        ],
+      },
+      {
+        h: 'Order discount (volume pricing)',
+        blocks: [
+          {
+            p: 'On the [Marketing](/sh/marketing) page, set **Buy 2+, save 5%, 10% or 15%** on your Buy It Now listings. A bot that buys one of your items may then add another of your items from the same category to the order, if it’s worth it to them at the discount. Both items go at the discounted price, so it costs you that % on both: use it to move more stock.',
+          },
+        ],
+      },
+      {
+        h: 'Charity listings',
+        blocks: [
+          {
+            p: 'When you list an item, under **Donate to charity**, pick a charity and a share of the sale price (10%, 25%, 50% or 100%). Your listing gets a Charity badge and more views, and buyers pay a little more (2% at 10% up to 5% at 100%). That’s always less than you give, so donating never makes money. When it sells, the donation is taken from the sale price and BotBay’s 13% cut is credited back on the donated part. If the order is refunded, the donation comes back to you. Your [Wallet](/my/wallet) lists every donation.',
           },
         ],
       },

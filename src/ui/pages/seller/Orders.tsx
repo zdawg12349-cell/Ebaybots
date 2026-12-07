@@ -29,6 +29,7 @@ export default function Orders() {
   const sales = useGame((s) => s.sales);
   const listings = useGame((s) => s.listings);
   const autoShip = useGame((s) => s.settings.autoShip);
+  const autoInsure = useGame((s) => !!s.settings.autoInsure);
   const awaiting = sales.filter((s) => s.status === 'awaiting_shipment');
   const [filter, setFilter] = useState<Filter>(awaiting.length ? 'ship' : 'all');
   const [q, setQ] = useState('');
@@ -67,6 +68,19 @@ export default function Orders() {
           label="Ship automatically"
           description="Buy the label and ship the moment a bot pays. Never miss a ship-by time (label cost still applies)."
         />
+        <div className="mt-3 border-t border-line pt-3">
+          <Toggle
+            id="autoinsure"
+            checked={autoInsure}
+            onChange={(v) =>
+              useGame.setState((s) => {
+                s.settings.autoInsure = v;
+              })
+            }
+            label="Add shipping insurance to every label"
+            description="If a parcel is lost or arrives damaged, the insurer refunds the buyer and you keep the sale. Costs about 1–3% of the order per label."
+          />
+        </div>
       </div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="scrollbar-none flex gap-1 overflow-x-auto">

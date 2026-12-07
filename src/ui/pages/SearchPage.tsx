@@ -308,6 +308,8 @@ function ActiveChips({ f, update }: { f: SearchFilters; update: (p: Partial<Sear
   if (f.auth) chips.push({ label: 'Authenticity Guarantee', clear: { auth: undefined } });
   if (f.refurb) chips.push({ label: 'Certified refurbished', clear: { refurb: undefined } });
   if (f.sale) chips.push({ label: 'On sale', clear: { sale: undefined } });
+  if (f.lowPrice) chips.push({ label: 'Low price', clear: { lowPrice: undefined } });
+  if (f.pickup) chips.push({ label: 'Local pickup', clear: { pickup: undefined } });
   for (const [k, vals] of Object.entries(f.specifics ?? {})) for (const v of vals) chips.push({ label: `${k}: ${v}`, clear: { specifics: { ...f.specifics, [k]: vals.filter((x) => x !== v) } } });
   if (!chips.length) return null;
   return (
@@ -335,6 +337,8 @@ function ActiveChips({ f, update }: { f: SearchFilters; update: (p: Partial<Sear
             auth: undefined,
             refurb: undefined,
             sale: undefined,
+            lowPrice: undefined,
+            pickup: undefined,
             specifics: undefined,
           })
         }
@@ -486,6 +490,7 @@ function FilterPanel({ f, res, update }: { f: SearchFilters; res: SearchResult; 
         <Check checked={!!f.freeShipping} onChange={(on) => update({ freeShipping: on || undefined })} label="Free shipping" />
         <Check checked={!!f.fastShipping} onChange={(on) => update({ fastShipping: on || undefined })} label="Fast & expedited shipping" />
         <Check checked={!!f.returns} onChange={(on) => update({ returns: on || undefined })} label="Free returns accepted" />
+        <Check checked={!!f.pickup} onChange={(on) => update({ pickup: on || undefined })} label="Local pickup" />
       </Disclosure>
       <Disclosure title="Item location">
         {(
@@ -506,11 +511,12 @@ function FilterPanel({ f, res, update }: { f: SearchFilters; res: SearchResult; 
         <Check checked={!!f.topRated} onChange={(on) => update({ topRated: on || undefined })} label="Top Rated sellers only" />
         <Check checked={f.minSellerPct === 98} onChange={(on) => update({ minSellerPct: on ? 98 : undefined })} label="98%+ positive feedback" />
       </Disclosure>
-      <Disclosure title="Show only" defaultOpen={!!(f.sold || f.auth || f.refurb || f.sale)}>
+      <Disclosure title="Show only" defaultOpen={!!(f.sold || f.auth || f.refurb || f.sale || f.lowPrice)}>
         <Check checked={!!f.sold} onChange={(on) => update({ sold: on || undefined })} label="Sold items" />
         <Check checked={!!f.auth} onChange={(on) => update({ auth: on || undefined })} label="Authenticity Guarantee" />
         <Check checked={!!f.refurb} onChange={(on) => update({ refurb: on || undefined })} label="Certified refurbished" />
         <Check checked={!!f.sale} onChange={(on) => update({ sale: on || undefined })} label="On sale" />
+        <Check checked={!!f.lowPrice} onChange={(on) => update({ lowPrice: on || undefined })} label="Low price" />
       </Disclosure>
     </div>
   );

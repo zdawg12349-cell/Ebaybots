@@ -23,7 +23,8 @@ import {
   type FormErrors,
 } from '../../checkout/checkout';
 import { cartRows } from '../../sim/actions';
-import { combineShipping } from '../../shipping/combined';
+import { priceOrder, type DeliveryChoices } from '../../checkout/pricing';
+import { DeliveryPicker } from '../components/DeliveryPicker';
 import { getListing, isActive, currentPrice, sellerOf } from '../../sim/market';
 import { ME } from '../../sim/auction';
 import { US_STATES } from '../../bots/locations';
@@ -98,12 +99,14 @@ export default function CheckoutPage() {
   const [nameOnCard, setNameOnCard] = useState('');
   const [useSavedCard, setUseSavedCard] = useState(false);
   const [useBB, setUseBB] = useState(botbucks > 0);
+  const [choices, setChoices] = useState<DeliveryChoices>({});
   const [errors, setErrors] = useState<FormErrors>({});
   const [formError, setFormError] = useState('');
   const [phase, setPhase] = useState<Phase>('form');
   const [procMsg, setProcMsg] = useState('Processing payment…');
   const [procPct, setProcPct] = useState(0);
   const [orderId, setOrderId] = useState('');
+  const [paid, setPaid] = useState({ charge: 0, botbucks: 0 });
   const [askSave, setAskSave] = useState(false);
   const [autofilled, setAutofilled] = useState(false);
   const timers = useRef<number[]>([]);
@@ -114,9 +117,9 @@ export default function CheckoutPage() {
     if (phase === 'success') successRef.current?.focus({ preventScroll: true });
   }, [phase]);
 
-  const totals = computeTotals(lines, useBB);
-  const combined = combineShipping(lines);
-  const shipAfter = new Map(combined.lines.map((l) => [l.listingId, l.shipping]));
+  const totals = computeTotals(lines, useBB, choices);
+  const priced = priceOrder(lines, choices);
+  const after = new Map(priced.lines.map((l) => [l.listingId, l]));
   const brand = useSavedCard && saved ? saved.cardBrand : BRAND_LABEL[cardBrand(cardNumber)];
   const short = totals.charge > wallet + 1e-6;
 
@@ -216,6 +219,7 @@ export default function CheckoutPage() {
           { ...addr, email: addr.email.trim() },
           last4,
           useBB,
+          choices,
         );
         if (!r.ok) {
           setPhase('form');
@@ -223,6 +227,7 @@ export default function CheckoutPage() {
           return;
         }
         setOrderId(r.orderId!);
+        setPaid({ charge: totals.charge, botbucks: totals.botbucks });
         setPhase('success');
         window.scrollTo({ top: 0 });
         if (!useSavedCard && !saved && !askedToSave) timers.current.push(window.setTimeout(() => setAskSave(true), 1700));
@@ -253,8 +258,7 @@ export default function CheckoutPage() {
           Payment successful!
         </h1>
         <p className="mt-2 text-fg-2">
-          {money(totals.charge)} was taken from your BotBay balance{totals.botbucks ? ` (plus ${money(totals.botbucks)} in BotBucks)` : ''}. Your seller{lines.length > 1 ? 's have' : ' has'} been
-          notified.
+          {money(paid.charge)} was taken from your BotBay balance{paid.botbucks ? ` (plus ${money(paid.botbucks)} in BotBucks)` : ''}. Your seller{lines.length > 1 ? 's have' : ' has'} been notified.
         </p>
         <button className="btn-primary mt-6" onClick={() => (askSave ? undefined : nav(`/checkout/done/${orderId}`, { replace: true }))} disabled={askSave}>
           View order details
@@ -498,7 +502,11 @@ export default function CheckoutPage() {
                       <div className="text-xs text-fg-3">
                         {l.condition} · Seller: {l.sellerHandle}
                       </div>
-                      <div className="mt-1 text-xs text-fg-2">Estimated delivery: about 2–15 minutes after the seller ships</div>
+                      {after.get(l.listingId)!.volume && (
+                        <div className="mt-1 text-xs font-semibold text-bb-green">
+                          Volume discount: {Math.round(after.get(l.listingId)!.volume!.rate * 100)}% off for buying {after.get(l.listingId)!.volume!.with}
+                        </div>
+                      )}
                       {l.auth && (
                         <div className="mt-1.5">
                           <AuthBadge small />
@@ -507,20 +515,23 @@ export default function CheckoutPage() {
                       )}
                     </div>
                     <div className="text-right text-sm">
-                      <div className="font-bold tabular-nums">{money(l.price)}</div>
-                      {shipAfter.get(l.listingId)! < l.shipping ? (
-                        <div className="text-xs">
-                          <s className="text-fg-3">{money(l.shipping)}</s> <span className="font-semibold text-bb-green">+{money(shipAfter.get(l.listingId)!)} combined</span>
+                      {after.get(l.listingId)!.volume ? (
+                        <div className="tabular-nums">
+                          <s className="text-xs text-fg-3">{money(l.price)}</s> <span className="font-bold text-bb-green">{money(after.get(l.listingId)!.price)}</span>
                         </div>
                       ) : (
-                        <div className="text-xs text-fg-3">{l.shipping ? `+${money(l.shipping)}` : 'Free shipping'}</div>
+                        <div className="font-bold tabular-nums">{money(l.price)}</div>
                       )}
+                      <ShipCell line={after.get(l.listingId)!} />
                     </div>
                   </li>
                 );
               })}
             </ul>
-            {combined.groups.map((g) => (
+            {priced.sellers.map((d) => (
+              <DeliveryPicker key={d.sellerId} d={d} onChange={(k) => setChoices((c) => ({ ...c, [d.sellerId]: k }))} />
+            ))}
+            {priced.combinedGroups.map((g) => (
               <p key={g.sellerId} className="mt-4 flex items-start gap-2 rounded-xl bg-green-50 p-3 text-xs text-fg-2 dark:bg-green-500/10">
                 <Package size={14} className="mt-0.5 shrink-0 text-bb-green" />
                 <span>
@@ -537,8 +548,11 @@ export default function CheckoutPage() {
           <div className="card space-y-3 p-5">
             <h2 className="text-lg font-bold">Order summary</h2>
             <Row label={`Items (${lines.length})`} v={money(totals.subtotal)} />
+            {totals.volumeSaved > 0 && <Row label="Volume discount" v={`−${money(totals.volumeSaved)}`} className="text-bb-green" />}
             <Row label="Shipping" v={totals.shipping ? money(totals.shipping) : 'Free'} />
+            {totals.speedFees > 0 && <Row label="incl. faster shipping" v={money(totals.speedFees)} className="text-fg-3" />}
             {totals.combinedSaved > 0 && <Row label="Combined shipping saved" v={`−${money(totals.combinedSaved)}`} className="text-bb-green" />}
+            {totals.pickupSaved > 0 && <Row label="Local pickup saved" v={`−${money(totals.pickupSaved)}`} className="text-bb-green" />}
             <Row label="Tax" v={money(totals.tax)} hint="Simulated: no sales tax" />
             {botbucks > 0 && (
               <div className="rounded-xl bg-surface-2 p-3">
@@ -594,6 +608,27 @@ export default function CheckoutPage() {
             </div>
             <p className="mt-3 text-xs text-fg-3">Please don’t close this page.</p>
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ShipCell({ line }: { line: ReturnType<typeof priceOrder>['lines'][number] }) {
+  if (line.delivery === 'pickup') return <div className="text-xs font-semibold text-bb-green">Local pickup · free</div>;
+  const base = line.shipping - line.speedFee;
+  return (
+    <div className="text-xs">
+      {base < line.listShipping - 0.005 ? (
+        <>
+          <s className="text-fg-3">{money(line.listShipping)}</s> <span className="font-semibold text-bb-green">+{money(base)} combined</span>
+        </>
+      ) : (
+        <span className="text-fg-3">{line.listShipping ? `+${money(line.listShipping)}` : 'Free shipping'}</span>
+      )}
+      {line.speedFee > 0 && (
+        <div className="text-fg-3">
+          +{money(line.speedFee)} {line.delivery === 'oneday' ? 'one-day' : 'expedited'}
         </div>
       )}
     </div>

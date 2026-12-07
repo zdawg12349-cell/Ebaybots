@@ -109,6 +109,8 @@ export interface UserListing extends Listing {
   relist?: { left: number; dropPct: number; floor: number; done: number };
   /** the listing this one was automatically relisted as */
   relistedAs?: string;
+  /** share of the sale price given to a charity */
+  charity?: { id: string; pct: number };
 }
 
 export interface AuctionBid {

@@ -1,12 +1,13 @@
 import { Rng, hashInts, hashStr, WORLD_SEED, clamp } from '../lib/rng';
 import type { ItemType } from '../catalog/types';
 import { distanceKm } from '../bots/locations';
-import type { Place, ShipStatus, Timeline } from '../store/types';
+import type { Place, Purchase, ShipStatus, Timeline } from '../store/types';
 import { MIN } from '../pricing/market';
 
 export const CARRIERS = {
   ground: 'BotPost Ground',
   express: 'BotPost Express',
+  oneday: 'BotPost One-Day',
   freight: 'Bay Freight',
   intl: 'BotPost International',
 };
@@ -26,7 +27,7 @@ export function planShipment(opts: {
   seed: string;
   placedAt: number;
   handlingMin: number;
-  speed: 'standard' | 'expedited';
+  speed: 'standard' | 'expedited' | 'oneday';
   item: ItemType;
   from: Place;
   to: Place;
@@ -41,6 +42,11 @@ export function planShipment(opts: {
   let handling = opts.handlingMin + (opts.slowSeller ? r.float(0.5, 2.5) : r.float(0, 0.4));
   let transit = 1.2 + Math.min(7, km / 1100) + sizeMin + r.float(0, 1.2);
   if (opts.speed === 'expedited') transit *= 0.6;
+  // one-day: the seller hands it over almost straight away and it flies
+  if (opts.speed === 'oneday') {
+    handling = Math.min(handling, 0.5);
+    transit *= 0.35;
+  }
   let total = handling + transit + (opts.auth ? 2.2 : 0);
   const cap = opts.auth ? 16 : 15;
   if (total > cap) {
@@ -49,9 +55,10 @@ export function planShipment(opts: {
     transit *= k;
     total = cap;
   }
-  if (total < 2) {
-    transit += 2 - total;
-    total = 2;
+  const floor = opts.speed === 'oneday' ? 1 : opts.speed === 'expedited' ? 1.5 : 2;
+  if (total < floor) {
+    transit += floor - total;
+    total = floor;
   }
   const t0 = opts.placedAt;
   const shipped = t0 + handling * MIN;
@@ -60,7 +67,7 @@ export function planShipment(opts: {
   const out = delivered - clamp(transit * 0.22, 0.4, 1.6) * MIN;
   const timeline: Timeline = { placed: t0, shipped, inTransit, outForDelivery: out, delivered };
   if (opts.auth) timeline.auth = inTransit + (out - inTransit) * 0.45;
-  const carrier = big ? CARRIERS.freight : opts.intl ? CARRIERS.intl : opts.speed === 'expedited' ? CARRIERS.express : CARRIERS.ground;
+  const carrier = big ? CARRIERS.freight : opts.intl ? CARRIERS.intl : opts.speed === 'oneday' ? CARRIERS.oneday : opts.speed === 'expedited' ? CARRIERS.express : CARRIERS.ground;
   const tracking = `BB${String(hashInts(hashStr(opts.seed), 1)).padStart(10, '0')}${String(hashInts(hashStr(opts.seed), 2) % 1000000).padStart(6, '0')}`;
   return { timeline, carrier, tracking, totalMin: total };
 }
@@ -83,7 +90,24 @@ export const STATUS_LABEL: Record<ShipStatus, string> = {
   delivered: 'Delivered',
   auth_failed: 'Failed authentication',
   cancelled: 'Cancelled',
+  ready_for_pickup: 'Ready for pickup',
+  lost: 'Lost in transit',
 };
+
+/**
+ * Where a purchase is right now, for display: the timeline for a shipped order, the pickup state
+ * for local pickup, and a stalled "In transit" for a package that is being lost on the way.
+ */
+export function liveStatus(p: Pick<Purchase, 'status' | 'timeline' | 'pickup' | 'transit'>, now: number): ShipStatus {
+  if (p.status === 'auth_failed' || p.status === 'cancelled' || p.status === 'lost') return p.status;
+  if (p.pickup) {
+    if (p.pickup.pickedUpAt !== undefined || p.status === 'delivered') return 'delivered';
+    return now >= p.pickup.readyAt ? 'ready_for_pickup' : 'processing';
+  }
+  const s = statusAt(p.timeline, now);
+  if (p.transit === 'lost' && (s === 'out_for_delivery' || s === 'delivered')) return 'in_transit';
+  return s;
+}
 
 /** Progress along the route (0..1) for the animated map. */
 export function routeProgress(tl: Timeline, now: number): number {

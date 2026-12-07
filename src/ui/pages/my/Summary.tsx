@@ -5,7 +5,8 @@ import { useGame } from '../../../store/game';
 import { useNow } from '../../../store/clock';
 import { computeStats } from '../../../economy/economy';
 import { getListing, auctionFor, isActive } from '../../../sim/market';
-import { STATUS_LABEL, statusAt } from '../../../shipping/shipping';
+import { liveStatus } from '../../../shipping/shipping';
+import { ShipStatusText } from '../../components/ShipStatusText';
 import { ItemImage } from '../../components/ItemImage';
 import { purchaseCover } from '../../purchasePhoto';
 import { coverPhoto } from '../../../images/photos';
@@ -48,7 +49,7 @@ export default function Summary() {
   );
   const stats = computeStats();
   const toUnbox = st.purchases.filter((p) => p.status === 'delivered' && !p.unboxed);
-  const inFlight = st.purchases.filter((p) => !['delivered', 'auth_failed', 'cancelled'].includes(statusAt(p.timeline, now)) && p.status !== 'auth_failed').slice(0, 4);
+  const inFlight = st.purchases.filter((p) => !['delivered', 'auth_failed', 'cancelled', 'lost'].includes(liveStatus(p, now))).slice(0, 4);
   const liveBids = st.auctions
     .filter((a) => !a.resolved)
     .map((a) => ({ a, L: getListing(a.listingId) }))
@@ -132,7 +133,6 @@ export default function Summary() {
           ) : (
             <ul className="space-y-3">
               {inFlight.map((p) => {
-                const s = statusAt(p.timeline, now);
                 const pct = Math.min(100, ((now - p.timeline.placed) / (p.timeline.delivered - p.timeline.placed)) * 100);
                 return (
                   <li key={p.id}>
@@ -141,7 +141,7 @@ export default function Summary() {
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-sm font-medium">{p.title}</div>
                         <div className="text-xs text-fg-3">
-                          {STATUS_LABEL[s]} · arrives in <Countdown end={p.timeline.delivered} compact />
+                          <ShipStatusText p={p} now={now} />
                         </div>
                         <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-surface-3">
                           <div className="h-full rounded-full bg-bb-teal-600" style={{ width: `${pct}%` }} />

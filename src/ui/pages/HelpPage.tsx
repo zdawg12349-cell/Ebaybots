@@ -343,12 +343,16 @@ function personalAnswer(q: string): Omit<ChatMsg, 'id' | 'from'> | null {
       links: [{ to: '/help/bots', label: 'Meet the bots' }],
     };
   if (mine && has(q, /\b(order|orders|package|packages|parcel|delivery|deliver|arrive|arriving|shipping|shipped|track|tracking|where)\b/) && !has(q, /\b(sell|sold|buyer)\b/)) {
-    const moving = s.purchases.filter((p) => !['delivered', 'auth_failed', 'cancelled'].includes(p.status)).slice(0, 3);
+    const moving = s.purchases.filter((p) => !['delivered', 'auth_failed', 'cancelled', 'lost'].includes(p.status)).slice(0, 3);
     const waiting = s.purchases.filter((p) => p.status === 'delivered' && !p.unboxed).slice(0, 3);
     if (!moving.length && !waiting.length)
       return { text: 'You don’t have any packages on the way right now. Buy something and you can follow it here.', links: [{ to: '/my/purchases', label: 'Your purchases' }] };
     const lines = [
-      ...moving.map((p) => `**${p.title}**: ${STATUS_LABEL[p.status]}, arriving in about ${timeLeft(Math.max(0, p.timeline.delivered - now))}.`),
+      ...moving.map((p) =>
+        p.pickup
+          ? `**${p.title}**: local pickup from ${p.pickup.place}, ${p.status === 'ready_for_pickup' ? `ready now, collect it within ${timeLeft(Math.max(0, p.pickup.by - now))}` : 'being got ready'}.`
+          : `**${p.title}**: ${STATUS_LABEL[p.status]}, arriving in about ${timeLeft(Math.max(0, p.timeline.delivered - now))}.`,
+      ),
       ...waiting.map((p) => `**${p.title}** has been delivered and is waiting to be unboxed.`),
     ];
     return {

@@ -26,9 +26,13 @@ export interface Settings {
   autoShip: boolean;
   vacation: boolean;
   quality: 'high' | 'balanced';
+  /** add shipping insurance to every label by default */
+  autoInsure?: boolean;
+  /** "Buy 2+, save N%" on the player's own Buy It Now listings (0 = off) */
+  orderDiscount?: number;
 }
 
-export type LedgerType = 'start' | 'purchase' | 'sale' | 'fee_fvf' | 'fee_promo' | 'refund_in' | 'refund_out' | 'label' | 'reward' | 'bonus';
+export type LedgerType = 'start' | 'purchase' | 'sale' | 'fee_fvf' | 'fee_promo' | 'refund_in' | 'refund_out' | 'label' | 'reward' | 'bonus' | 'insurance' | 'donation';
 
 export interface LedgerEntry {
   id: string;
@@ -92,6 +96,10 @@ export interface SearchFilters {
   refurb?: boolean;
   /** only fixed-price listings the seller has marked down */
   sale?: boolean;
+  /** only "Low price!" listings (well under the usual price) */
+  lowPrice?: boolean;
+  /** only listings you can pick up locally */
+  pickup?: boolean;
 }
 
 export type SortKey = 'best' | 'ending' | 'newest' | 'price_asc' | 'price_desc' | 'distance';
@@ -130,7 +138,10 @@ export interface MyOffer {
   reply?: string;
 }
 
-export type ShipStatus = 'processing' | 'shipped' | 'in_transit' | 'auth_center' | 'out_for_delivery' | 'delivered' | 'auth_failed' | 'cancelled';
+export type ShipStatus = 'processing' | 'shipped' | 'in_transit' | 'auth_center' | 'out_for_delivery' | 'delivered' | 'auth_failed' | 'cancelled' | 'ready_for_pickup' | 'lost';
+
+/** How an order reaches the buyer. */
+export type DeliveryKind = 'standard' | 'expedited' | 'oneday' | 'pickup';
 
 export interface Timeline {
   placed: number;
@@ -153,6 +164,16 @@ export interface Purchase {
   shipping: number;
   /** shipped in one package with other items from the same seller */
   combined?: { with: number; saved: number };
+  /** the seller's multi-buy discount on this item (price is already after it) */
+  volume?: { rate: number; saved: number; with: number };
+  /** delivery chosen at checkout (standard = as listed) */
+  delivery?: DeliveryKind;
+  /** this item's share of a faster-shipping upgrade (already in `shipping`) */
+  speedFee?: number;
+  /** local pickup: where, when it's ready, the deadline, and when the player collected it */
+  pickup?: { place: string; km: number; readyAt: number; by: number; pickedUpAt?: number };
+  /** what happens to the package on the way (hidden until it does) */
+  transit?: 'lost' | 'damaged';
   sellerId: string;
   returns: 'none' | '30d';
   photos: number;
@@ -210,6 +231,10 @@ export interface Order {
   shipping: number;
   /** what combined shipping took off */
   combinedSaved?: number;
+  /** what sellers' multi-buy discounts took off the items */
+  volumeSaved?: number;
+  /** faster-shipping upgrades (already in shipping) */
+  speedFees?: number;
   tax: number;
   total: number;
   botbucksUsed: number;
@@ -235,7 +260,7 @@ export interface InventoryItem {
   title: string;
 }
 
-export type SaleStatus = 'awaiting_shipment' | 'shipped' | 'delivered' | 'completed' | 'claim' | 'returned' | 'cancelled';
+export type SaleStatus = 'awaiting_shipment' | 'shipped' | 'delivered' | 'completed' | 'claim' | 'returned' | 'cancelled' | 'lost';
 
 export interface Sale {
   id: string;
@@ -272,6 +297,14 @@ export interface Sale {
   late?: boolean;
   via: 'bin' | 'auction' | 'offer' | 'watchers';
   promoted: boolean;
+  /** shipping insurance bought with the label (the premium paid) */
+  insured?: number;
+  /** what happened to the package on the way (decided when it ships, hidden until then) */
+  transit?: 'lost' | 'damaged';
+  /** sold with the buyer's order discount, together with another sale */
+  volume?: { rate: number; with: string };
+  /** share of the item price given to charity */
+  donation?: { charity: string; pct: number; amount: number; reversed?: number };
 }
 
 export type CaseReason = 'not_as_described' | 'wrong_item' | 'damaged' | 'counterfeit' | 'missing_parts' | 'doesnt_work' | 'changed_mind';
@@ -443,6 +476,10 @@ export interface SellForm {
   relistDrop?: number;
   /** never relist below this price (blank: no limit) */
   relistFloor?: string;
+  /** give a share of the sale price to this charity ('' = none) */
+  charityId?: string;
+  /** the share, 0.1–1 */
+  charityPct?: number;
   durationMin: number;
   freeShipping: boolean;
   shippingCost: string;

@@ -24,6 +24,8 @@ export function filtersToParams(f: SearchFilters): URLSearchParams {
   if (f.auth) p.set('auth', '1');
   if (f.refurb) p.set('refurb', '1');
   if (f.sale) p.set('sale', '1');
+  if (f.lowPrice) p.set('low', '1');
+  if (f.pickup) p.set('pickup', '1');
   if (f.sort && f.sort !== 'best') p.set('sort', f.sort);
   if (f.specifics) {
     const parts = Object.entries(f.specifics)
@@ -62,6 +64,8 @@ export function paramsToFilters(p: URLSearchParams): SearchFilters {
   if (p.get('auth')) f.auth = true;
   if (p.get('refurb')) f.refurb = true;
   if (p.get('sale')) f.sale = true;
+  if (p.get('low')) f.lowPrice = true;
+  if (p.get('pickup')) f.pickup = true;
   const sort = p.get('sort') as SortKey | null;
   if (sort && SORTS.includes(sort)) f.sort = sort;
   const spec = p.get('spec');
@@ -99,6 +103,8 @@ export function activeFilterCount(f: SearchFilters): number {
   if (f.auth) n++;
   if (f.refurb) n++;
   if (f.sale) n++;
+  if (f.lowPrice) n++;
+  if (f.pickup) n++;
   if (f.specifics) n += Object.values(f.specifics).filter((v) => v.length).length;
   return n;
 }

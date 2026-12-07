@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Truck, RotateCcw, ShieldCheck, MapPin, MessageCircle, Flag, Eye, Heart, Store, BadgeCheck, Info, HelpCircle, Share2, Sparkles, Users } from 'lucide-react';
+import { Truck, RotateCcw, ShieldCheck, MapPin, MessageCircle, Flag, Eye, Heart, Store, BadgeCheck, Info, HelpCircle, Share2, Sparkles, Users, Tag, HandHeart, Zap, Percent } from 'lucide-react';
 import { getItem, getCategory, getSpecifics, CONDITION_LABEL, CONDITION_HELP } from '../../catalog';
 import { getBot, accountAgeDays } from '../../bots/botGen';
 import { describeListing, conditionNote } from '../../bots/templates';
@@ -28,6 +28,81 @@ import { searchHref } from '../searchUrl';
 import { cx, money, compact, kmLabel, memberSince, ago, plural } from '../format';
 import { CARRIERS } from '../../shipping/shipping';
 import { combineBlocker, combinePolicy } from '../../shipping/combined';
+import { freightOnly, pickupBlocker, sellerPickup, upgradeFees } from '../../shipping/delivery';
+import { lowPriceOf } from '../../pricing/lowPrice';
+import { volumeEligible, volumePolicy } from '../../pricing/volume';
+import { charityById, listingCharity } from '../../sell/charity';
+
+/** "Low price!": what the listing costs next to the usual price, with the too-good-to-be-true caveat. */
+function LowPriceNote({ L, now }: { L: Listing; now: number }) {
+  const low = lowPriceOf(L, now);
+  if (!low) return null;
+  return (
+    <div className="flex items-start gap-3 rounded-2xl bg-green-50 p-4 text-sm dark:bg-green-500/10" data-testid="low-price-note">
+      <Tag size={18} className="mt-0.5 shrink-0 text-bb-green" />
+      <div>
+        <strong className="text-bb-green">Low price!</strong> {money(L.price + L.shipping)} with shipping is <strong>{low.pct}% below</strong> the usual {money(low.usual)} for this item in this
+        condition. A price far under the going rate can also be a scam: check the seller’s feedback, the photos and the description before you buy.
+      </div>
+    </div>
+  );
+}
+
+/** Faster shipping, local pickup and the seller's volume discount, as offered at checkout. */
+function DeliveryInfo({ L }: { L: Listing }) {
+  const item = getItem(L.itemId);
+  const seller = sellerOf(L);
+  const km = distanceFromHome(seller.city);
+  const intl = seller.city.cc !== 'US';
+  const fees = upgradeFees(item, km);
+  const pick = sellerPickup(L.sellerId);
+  const pickBlock = pickupBlocker(L, currentPrice(L));
+  const vol = volumePolicy(L.sellerId);
+  return (
+    <>
+      <div className="flex gap-3 p-4">
+        <Zap size={18} className="mt-0.5 shrink-0 text-fg-3" />
+        <div>
+          <strong>Faster shipping at checkout:</strong>{' '}
+          {freightOnly(item)
+            ? 'not available (this item ships by freight).'
+            : `${L.speed === 'expedited' ? 'Expedited is included' : `Expedited +${money(fees.expedited)}`}${intl ? ' · One-day isn’t available from outside the US' : ` · One-day +${money(L.speed === 'expedited' ? fees.oneday - fees.expedited : fees.oneday)}`}.`}
+        </div>
+      </div>
+      <div className="flex gap-3 p-4" data-testid="pickup-info">
+        <MapPin size={18} className="mt-0.5 shrink-0 text-fg-3" />
+        <div>
+          {pick && !pickBlock ? (
+            <>
+              <strong>Local pickup available:</strong> collect it for free from {pick.place} ({pick.km} km from you). Choose it at checkout.
+            </>
+          ) : pick ? (
+            <>
+              <strong>Local pickup:</strong> not for this item ({pickBlock}).
+            </>
+          ) : (
+            <span className="text-fg-2">No local pickup: {pickBlock}.</span>
+          )}
+        </div>
+      </div>
+      {vol && (
+        <div className="flex gap-3 p-4" data-testid="volume-info">
+          <Percent size={18} className="mt-0.5 shrink-0 text-bb-green" />
+          <div>
+            <strong>Volume discount:</strong> Buy 2, save {Math.round(vol.two * 100)}% · Buy 3+, save {Math.round(vol.three * 100)}% on {seller.handle}’s Buy It Now items in one checkout.
+            {!volumeEligible(L) && ' This item doesn’t count (sale items, auctions and items that go through authentication keep their price).'}{' '}
+            {/* the combined-shipping note above already links to the seller's items */}
+            {!combinePolicy(L.sellerId) && (
+              <Link to={`/usr/${L.sellerId}`} className="link">
+                See their other items
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
 
 export default function ListingPage() {
   const { id = '' } = useParams();
@@ -157,6 +232,20 @@ function ListingView({ L }: { L: Listing }) {
             {L.disclosed.length > 0 && <p className="mt-1 text-sm font-medium text-bb-orange">Seller notes: does not include {L.disclosed.join(', ')}.</p>}
           </div>
 
+          {!mine && active && <LowPriceNote L={L} now={now} />}
+          {(() => {
+            const ch = listingCharity(L);
+            const c = ch && charityById(ch.id);
+            return c ? (
+              <div className="flex items-start gap-3 rounded-2xl bg-pink-50 p-4 text-sm dark:bg-pink-500/10" data-testid="charity-note">
+                <HandHeart size={18} className="mt-0.5 shrink-0 text-pink-600" />
+                <div>
+                  <strong>Charity listing:</strong> {Math.round(ch!.pct * 100)}% of the sale price goes to <strong>{c.name}</strong>, which {c.cause}.
+                </div>
+              </div>
+            ) : null;
+          })()}
+
           {mine ? <MyListingPanel L={L} /> : <BuyBox L={L} />}
 
           {/* shipping, returns, payments */}
@@ -190,6 +279,7 @@ function ListingView({ L }: { L: Listing }) {
                 )}
               </div>
             </div>
+            {!mine && <DeliveryInfo L={L} />}
             <div className="flex gap-3 p-4">
               <RotateCcw size={18} className="mt-0.5 shrink-0 text-fg-3" />
               <div>

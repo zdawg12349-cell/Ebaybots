@@ -31,6 +31,7 @@ export const SALE_STATUS: Record<SaleStatus, { label: string; cls: string }> = {
   claim: { label: 'Return / claim open', cls: 'bg-bb-red/15 text-bb-red' },
   returned: { label: 'Returned & refunded', cls: 'bg-surface-3 text-fg-2' },
   cancelled: { label: 'Cancelled', cls: 'bg-surface-3 text-fg-2' },
+  lost: { label: 'Lost in transit', cls: 'bg-bb-red/15 text-bb-red' },
 };
 
 export function SaleStatusBadge({ status }: { status: SaleStatus }) {
