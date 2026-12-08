@@ -98,6 +98,8 @@ export interface UserListing extends Listing {
   autoDecline: number;
   /** inventory item this listing sells (if any) */
   invId: string | null;
+  /** a graded item: its grade and certificate number */
+  grade?: { score: number; cert: string };
   views: number;
   watchers: number;
   /** ids of bots watching */

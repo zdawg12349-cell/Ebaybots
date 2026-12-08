@@ -141,6 +141,26 @@ export function addLedger(type: LedgerType, amount: number, memo: string, ref?: 
  * same proportion (from BotBucks first, then from the balance), so buying and returning never
  * makes money.
  */
+/** A refund on a Pay in 4 order: cancel unpaid payments (last ones first). Returns how much it covered. */
+function coverPlanWithRefund(orderId: string, cash: number): number {
+  let covered = 0;
+  useGame.setState((s) => {
+    const plan = (s.payPlans ?? []).find((x) => x.orderId === orderId && x.status !== 'paid');
+    if (!plan) return;
+    let left = cash;
+    for (const i of [...plan.installments].reverse()) {
+      const owed = Math.round((i.amount - i.paid) * 100) / 100;
+      if (owed <= 0 || left <= 0) continue;
+      const take = Math.min(owed, left);
+      i.amount = Math.round((i.amount - take) * 100) / 100;
+      left = Math.round((left - take) * 100) / 100;
+      covered = Math.round((covered + take) * 100) / 100;
+    }
+    if (plan.installments.every((i) => i.amount - i.paid <= 0.005 && (i.fee ?? 0) - (i.feePaid ?? 0) <= 0.005)) plan.status = 'paid';
+  });
+  return covered;
+}
+
 export function refundPurchaseMoney(purchaseId: string, amount: number, memo: string, ref?: string): void {
   const p = useGame.getState().purchases.find((x) => x.id === purchaseId);
   amount = Math.round(amount * 100) / 100;
@@ -148,7 +168,11 @@ export function refundPurchaseMoney(purchaseId: string, amount: number, memo: st
   const frac = Math.min(1, amount / Math.max(0.01, p.price + p.shipping));
   const bbBack = Math.min(amount, Math.round((p.bbUsed ?? 0) * frac * 100) / 100);
   const claw = Math.round((p.bbEarned ?? 0) * frac * 100) / 100;
-  const cash = Math.round((amount - bbBack) * 100) / 100;
+  let cash = Math.round((amount - bbBack) * 100) / 100;
+  // bought with Pay in 4: the refund first cancels what's still owed on the order
+  const covered = cash > 0 ? coverPlanWithRefund(p.orderId, cash) : 0;
+  cash = Math.round((cash - covered) * 100) / 100;
+  if (covered > 0) notify('system', `Refund of ${money(covered)} applied to Pay in 4`, `It cancelled payments you still owed on that order. ${p.title}`, '/my/wallet', { toast: false });
   if (cash > 0) addLedger('refund_in', cash, memo, ref);
   let fromWallet = 0;
   useGame.setState((s) => {

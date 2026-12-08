@@ -28,13 +28,31 @@ export interface Settings {
   quality: 'high' | 'balanced';
   /** add shipping insurance to every label by default */
   autoInsure?: boolean;
-  /** "Buy 2+, save N%" on the player's own Buy It Now listings (0 = off) */
   /** store-wide automatic answers to Best Offers, as a share of each listing's price (0 = off) */
   offerRules?: { acceptPct: number; declinePct: number };
+  /** "Buy 2+, save N%" on the player's own Buy It Now listings (0 = off) */
   orderDiscount?: number;
 }
 
-export type LedgerType = 'start' | 'purchase' | 'sale' | 'fee_fvf' | 'fee_promo' | 'refund_in' | 'refund_out' | 'label' | 'reward' | 'bonus' | 'insurance' | 'donation' | 'coupon';
+export type LedgerType =
+  | 'start'
+  | 'purchase'
+  | 'sale'
+  | 'fee_fvf'
+  | 'fee_promo'
+  | 'refund_in'
+  | 'refund_out'
+  | 'label'
+  | 'reward'
+  | 'bonus'
+  | 'insurance'
+  | 'donation'
+  | 'coupon'
+  | 'grading'
+  | 'store'
+  | 'instant_sale'
+  | 'paylater'
+  | 'late_fee';
 
 export interface LedgerEntry {
   id: string;
@@ -234,6 +252,8 @@ export interface Order {
   number: string;
   createdAt: number;
   purchaseIds: string[];
+  /** paid with Pay in 4: the plan's id */
+  payPlan?: string;
   subtotal: number;
   shipping: number;
   /** what combined shipping took off */
@@ -269,6 +289,12 @@ export interface InventoryItem {
   listingId?: string;
   soldAt?: number;
   title: string;
+  /** at the grader (see sell/grading.ts) */
+  grading?: { speed: 'standard' | 'express'; fee: number; sentAt: number; readyAt: number };
+  /** sold to BotBay's Instant Sell for this much (see sell/instantSell.ts) */
+  instantSold?: number;
+  /** back from the grader: a 1–10 grade, or "not genuine" (authentic false, score 0) */
+  grade?: { score: number; authentic: boolean; cert: string; gradedAt: number; fee: number };
 }
 
 export type SaleStatus = 'awaiting_shipment' | 'shipped' | 'delivered' | 'completed' | 'claim' | 'returned' | 'cancelled' | 'lost';
@@ -548,8 +574,56 @@ export interface ScheduledEvent {
   ref: string;
 }
 
+/** One Pay in 4 payment. `amount` can shrink if part of the order is refunded. */
+export interface Installment {
+  due: number;
+  amount: number;
+  paid: number;
+  paidAt?: number;
+  /** missed its due date */
+  late?: boolean;
+  fee?: number;
+  feePaid?: number;
+}
+
+/** "Pay in 4": a quarter at checkout, the rest in three payments (see checkout/payLater.ts). */
+export interface PayPlan {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  /** the order amount split into four */
+  total: number;
+  createdAt: number;
+  installments: Installment[];
+  status: 'active' | 'overdue' | 'paid';
+}
+
+export type StoreTheme = 'teal' | 'violet' | 'orange' | 'pink' | 'slate';
+
+/** The player's store (see sell/store.ts). */
+export interface Store {
+  name: string;
+  slug: string;
+  about: string;
+  theme: StoreTheme;
+  openedAt: number;
+  /** the subscription is paid up to here */
+  paidUntil: number;
+  autoRenew: boolean;
+  status: 'open' | 'closed';
+  /** listing ids shown at the top of the store (up to 4) */
+  featured: string[];
+  /** bots following the store: they hear about new listings */
+  followers: string[];
+  closedAt?: number;
+}
+
 export interface GameState {
   version: number;
+  /** the player's store, once they've opened one */
+  store?: Store;
+  /** Pay in 4 plans */
+  payPlans?: PayPlan[];
   createdAt: number;
   profile: Profile;
   settings: Settings;

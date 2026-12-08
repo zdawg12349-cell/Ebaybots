@@ -19,6 +19,9 @@ import { processMyListings, processSales, processBotOffers, playerWasAway } from
 import { processCases } from '../returns/cases';
 import { checkAchievements } from '../economy/economy';
 import { repairSave } from '../store/repair';
+import { processGrading } from '../sell/grading';
+import { processStore } from '../sell/store';
+import { processPlans, shiftPlans } from '../checkout/payLater';
 import { scheduleSecondChance, processSecondChance } from './secondChance';
 
 /*
@@ -80,12 +83,21 @@ function backFromAway(lastSim: number, now: number): string {
   return `${seen.views.toLocaleString()} view${seen.views === 1 ? '' : 's'}${seen.watchers ? ` and ${seen.watchers} new watcher${seen.watchers === 1 ? '' : 's'}` : ''} on your listings`;
 }
 
+function pauseWhileAway(gap: number): void {
+  shiftPlans(gap);
+  useGame.setState((s) => {
+    if (s.store?.status === 'open') s.store.paidUntil += gap;
+  });
+}
+
 function catchUp(now: number): void {
   const c = useGame.getState().clock;
   const last = c.lastProcessed;
   const gap = Math.max(0, now - last);
   const away = gap > 3 * MIN;
   const offline = awayGap(last, now, gap / Math.max(0.0001, c.speed));
+  // while away, the player's own clocks stop: Pay in 4 due dates and the store's paid week
+  if (offline) pauseWhileAway(offline);
   world().tick(now);
   processPurchases(now, away);
   const seen = offline ? backFromAway(last, now) : '';
@@ -98,6 +110,9 @@ function catchUp(now: number): void {
   processThreads(now);
   processReports(now);
   processCases(now);
+  processGrading(now);
+  processStore(now);
+  processPlans(now);
   expireUnpaid(now);
   pruneLive(now);
   checkAchievements();
@@ -134,6 +149,7 @@ function tick(): void {
   lastBeatSim = now;
   if (offline) {
     try {
+      pauseWhileAway(offline);
       processSales(now, offline);
       const seen = backFromAway(fromSim, now);
       if (seen)
@@ -156,7 +172,10 @@ function tick(): void {
     processWatchlist(now);
     processPurchases(now);
     processReports(now);
+    processGrading(now);
     if (n % 4 === 0) {
+      processStore(now);
+      processPlans(now);
       processMyListings(now);
       processSales(now);
       processBotOffers(now);
@@ -462,6 +481,9 @@ export function stepAll(now = simNow()): void {
   processWatchlist(now);
   processPurchases(now);
   processReports(now);
+  processGrading(now);
+  processStore(now);
+  processPlans(now);
   processMyListings(now);
   processSales(now);
   processBotOffers(now);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Lock, CreditCard, MapPin, ShieldCheck, AlertTriangle, Wand2, Coins, Package, Info, BadgeCheck, HandHeart, Ticket, X } from 'lucide-react';
+import { Lock, CreditCard, MapPin, ShieldCheck, AlertTriangle, Wand2, Coins, Package, Info, BadgeCheck, HandHeart, Ticket, X, CalendarClock } from 'lucide-react';
 import {
   SIM_BANNER,
   TEST_CARD,
@@ -27,6 +27,8 @@ import { priceOrder, type DeliveryChoices } from '../../checkout/pricing';
 import { DeliveryPicker } from '../components/DeliveryPicker';
 import { CHARITIES, CHECKOUT_DONATION_PCTS, charityById } from '../../sell/charity';
 import { couponOff, listingCoupon, normalizeCode } from '../../pricing/coupons';
+import { PAY4_EVERY, payLaterBlocker, payLaterSchedule } from '../../checkout/payLater';
+import { round2 } from '../../pricing/market';
 import { getListing, isActive, currentPrice, sellerOf } from '../../sim/market';
 import { ME } from '../../sim/auction';
 import { US_STATES } from '../../bots/locations';
@@ -112,7 +114,8 @@ export default function CheckoutPage() {
   const [procMsg, setProcMsg] = useState('Processing payment…');
   const [procPct, setProcPct] = useState(0);
   const [orderId, setOrderId] = useState('');
-  const [paid, setPaid] = useState({ charge: 0, botbucks: 0, donation: 0 });
+  const [paid, setPaid] = useState({ charge: 0, botbucks: 0, donation: 0, later: 0 });
+  const [pay4, setPay4] = useState(false);
   const [askSave, setAskSave] = useState(false);
   const [autofilled, setAutofilled] = useState(false);
   const timers = useRef<number[]>([]);
@@ -140,7 +143,13 @@ export default function CheckoutPage() {
   };
   const after = new Map(priced.lines.map((l) => [l.listingId, l]));
   const brand = useSavedCard && saved ? saved.cardBrand : BRAND_LABEL[cardBrand(cardNumber)];
-  const short = totals.charge > wallet + 1e-6;
+  // Pay in 4 splits the order (the donation is paid now)
+  const financed = round2(totals.charge - totals.donation);
+  const sched = payLaterSchedule(financed);
+  const pay4Why = payLaterBlocker(financed);
+  const usePay4 = pay4 && !pay4Why;
+  const dueNow = usePay4 ? round2(sched.today + totals.donation) : totals.charge;
+  const short = dueNow > wallet + 1e-6;
 
   if (!lines.length && phase !== 'success')
     return (
@@ -216,7 +225,7 @@ export default function CheckoutPage() {
     if (phase !== 'form') return;
     setFormError('');
     if (!validate()) return;
-    if (short) return setFormError(`Insufficient BotBay balance: this order costs ${money(totals.charge)} and you have ${money(wallet)}.`);
+    if (short) return setFormError(`Insufficient BotBay balance: you need ${money(dueNow)} today and you have ${money(wallet)}.`);
     if (!isEmailVerified(addr.email)) setPhase('verify');
     else process();
   };
@@ -241,6 +250,7 @@ export default function CheckoutPage() {
           choices,
           give,
           codes,
+          usePay4,
         );
         if (!r.ok) {
           setPhase('form');
@@ -248,7 +258,7 @@ export default function CheckoutPage() {
           return;
         }
         setOrderId(r.orderId!);
-        setPaid({ charge: totals.charge, botbucks: totals.botbucks, donation: totals.donation });
+        setPaid({ charge: dueNow, botbucks: totals.botbucks, donation: totals.donation, later: usePay4 ? round2(financed - sched.today) : 0 });
         setPhase('success');
         window.scrollTo({ top: 0 });
         if (!useSavedCard && !saved && !askedToSave) timers.current.push(window.setTimeout(() => setAskSave(true), 1700));
@@ -280,7 +290,8 @@ export default function CheckoutPage() {
         </h1>
         <p className="mt-2 text-fg-2">
           {money(paid.charge)} was taken from your BotBay balance{paid.botbucks ? ` (plus ${money(paid.botbucks)} in BotBucks)` : ''}
-          {paid.donation ? `, including your ${money(paid.donation)} donation. Thank you!` : '.'} Your seller{lines.length > 1 ? 's have' : ' has'} been notified.
+          {paid.donation ? `, including your ${money(paid.donation)} donation. Thank you!` : '.'}
+          {paid.later > 0 && ` The other ${money(paid.later)} is paid in 3 payments over the next 3 hours (Pay in 4).`} Your seller{lines.length > 1 ? 's have' : ' has'} been notified.
         </p>
         <button className="btn-primary mt-6" onClick={() => (askSave ? undefined : nav(`/checkout/done/${orderId}`, { replace: true }))} disabled={askSave}>
           View order details
@@ -677,13 +688,46 @@ export default function CheckoutPage() {
               <span>Order total</span>
               <span className="tabular-nums">{money(totals.charge)}</span>
             </div>
+            <fieldset className="rounded-xl bg-surface-2 p-3 text-sm" data-testid="pay-option">
+              <legend className="sr-only">How to pay</legend>
+              <label className="flex cursor-pointer items-center justify-between gap-2 py-1">
+                <span className="flex items-center gap-2">
+                  <input type="radio" name="pay4" checked={!usePay4} onChange={() => setPay4(false)} /> Pay in full now
+                </span>
+                <strong className="tabular-nums">{money(totals.charge)}</strong>
+              </label>
+              <label className={cx('flex items-start justify-between gap-2 py-1', pay4Why ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}>
+                <span className="flex items-start gap-2">
+                  <input type="radio" name="pay4" id="co-pay4" className="mt-1" checked={usePay4} disabled={!!pay4Why} onChange={() => setPay4(true)} />
+                  <span>
+                    <span className="inline-flex items-center gap-1 font-semibold">
+                      <CalendarClock size={14} className="text-bb-violet" aria-hidden /> Pay in 4, no interest
+                    </span>
+                    <span className="block text-xs text-fg-3">
+                      {money(sched.today)} today, then 3 × {money(sched.later[0].amount)}, one every {Math.round(PAY4_EVERY / 60000)} minutes
+                    </span>
+                  </span>
+                </span>
+              </label>
+              <p className="mt-1 text-[11px] text-fg-3" data-testid="pay4-note">
+                {pay4Why ??
+                  'Payments come out of your balance automatically. Miss one and a late fee (up to $5) is added and you can’t buy anything until it’s paid. Returns cancel what you still owe.'}
+              </p>
+            </fieldset>
+            {usePay4 && <Row label="Due today" v={money(dueNow)} className="font-bold" />}
             {formError && (
               <div role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-medium text-bb-red dark:bg-red-500/10">
                 {formError}
               </div>
             )}
             {short && !formError && (
-              <div className="rounded-xl bg-red-50 p-3 text-xs text-bb-red dark:bg-red-500/10">Your balance ({money(wallet)}) isn’t enough for this order. Remove items or sell something first.</div>
+              <div className="rounded-xl bg-red-50 p-3 text-xs text-bb-red dark:bg-red-500/10" data-testid="checkout-short">
+                Your balance ({money(wallet)}) isn’t enough for this order. {!pay4Why && !usePay4 ? 'Try Pay in 4 above, or ' : ''}
+                <Link to="/my/wallet" className="font-semibold underline">
+                  see ways to get money
+                </Link>{' '}
+                (Instant Sell, listing your items).
+              </div>
             )}
             <button type="submit" className="btn-primary btn-lg w-full" disabled={phase !== 'form' || short}>
               <Lock size={16} /> Place order

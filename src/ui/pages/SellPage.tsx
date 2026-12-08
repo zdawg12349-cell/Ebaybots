@@ -31,7 +31,7 @@ import { fairValue } from '../../pricing/market';
 import { dealPullFor } from '../../bots/brain';
 import { pickListings } from '../../search/query';
 import { postageCost } from '../../shipping/shipping';
-import { sellerFees, sellingLimits, FVF_RATE, TRP_DISCOUNT } from '../../economy/economy';
+import { sellerFees, sellingLimits, fvfDiscountFor, fvfLabel } from '../../economy/economy';
 import { CHARITIES, CHARITY_PCTS, charityBoost, charityById, charitySplit } from '../../sell/charity';
 import { mySellerLevel, TRP_HANDLING } from '../../sim/market';
 import {
@@ -58,6 +58,7 @@ import { PriceChart, condFilterFor } from '../components/PriceChart';
 import { BotCheck } from '../components/BotCheck';
 import { Field, Toggle, EmptyState, InfoTip, Breadcrumbs, Modal } from '../components/ui';
 import { useTitle } from '../hooks';
+import { gradeFactor, scaleRange } from '../../pricing/grades';
 import { money, cx } from '../format';
 
 const DUR_LABEL = (m: number) => (m < 60 ? `${m} min` : m < 1440 ? `${m / 60} hr` : `${m / 1440} day`);
@@ -284,7 +285,7 @@ export default function SellPage() {
           <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {available.map((i) => {
               const it = getItem(i.wrongItemId ?? i.itemId);
-              const s = suggestPrice(it, i.condition, now);
+              const s = scaleRange(suggestPrice(it, i.condition, now), gradeFactor(i));
               const scam = scamLabel(i);
               return (
                 <li key={i.id}>
@@ -335,7 +336,7 @@ export default function SellPage() {
   // Top Rated Plus: Top Rated sellers get 10% off the final value fee on fast-shipping listings with 30-day returns
   const trpLevel = mySellerLevel() === 'top';
   const trp = trpLevel && form.returns === '30d' && form.handlingMin <= TRP_HANDLING;
-  const fees0 = sellerFees(priceNum, shipNum, 0, trp ? TRP_DISCOUNT : 0);
+  const fees0 = sellerFees(priceNum, shipNum, 0, fvfDiscountFor(trp));
   // a charity listing gives its share away, and the fee is credited on that part
   const giving = form.charityId && charityById(form.charityId) && form.charityPct ? charitySplit(priceNum, shipNum, fees0.fvf, form.charityPct) : null;
   const fees = giving ? { ...fees0, fvf: giving.fvf, net: fees0.net + fees0.fvf - giving.fvf - giving.donation } : fees0;
@@ -978,7 +979,7 @@ export default function SellPage() {
                 </div>
               )}
               <div className="flex justify-between text-fg-2">
-                <span>Final value fee ({trp ? `${Math.round(FVF_RATE * 100 * (1 - TRP_DISCOUNT) * 10) / 10}%, Top Rated Plus` : `${Math.round(FVF_RATE * 100)}%`})</span>
+                <span>Final value fee ({fvfLabel(trp)})</span>
                 <span className="tabular-nums">−{money(fees.fvf)}</span>
               </div>
               {giving && (
@@ -1090,7 +1091,7 @@ export default function SellPage() {
           </dl>
           <div className="rounded-2xl bg-surface-2 p-4 text-sm">
             <div className="flex justify-between">
-              <span className="text-fg-2">Final value fee ({trp ? `${Math.round(FVF_RATE * 100 * (1 - TRP_DISCOUNT) * 10) / 10}%, Top Rated Plus` : `${Math.round(FVF_RATE * 100)}%`})</span>
+              <span className="text-fg-2">Final value fee ({fvfLabel(trp)})</span>
               <span className="tabular-nums">−{money(fees.fvf)}</span>
             </div>
             {giving && (

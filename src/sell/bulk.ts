@@ -6,6 +6,7 @@ import { postageCost } from '../shipping/shipping';
 import { useGame, simNow } from '../store/game';
 import type { InventoryItem, SellForm } from '../store/types';
 import { sellFormFromInventory } from '../inventory/inventory';
+import { gradeFactor, scaleRange } from '../pricing/grades';
 import { createListing, listableBlocker, writeDescription } from './sell';
 
 /*
@@ -50,7 +51,7 @@ export function bulkCandidates(now = simNow()): BulkRow[] {
     if (blocked === 'This item is already listed.' || blocked === 'You’ve already sold this item.') continue;
     const item = getItem(inv.wrongItemId ?? inv.itemId);
     const odd = inv.scam || inv.wrongItemId ? 'List this one on its own, so you can describe it properly.' : null;
-    out.push({ inv, item, range: suggestPrice(item, inv.condition, now), blocker: blocked ?? odd });
+    out.push({ inv, item, range: scaleRange(suggestPrice(item, inv.condition, now), gradeFactor(inv)), blocker: blocked ?? odd });
   }
   return out;
 }

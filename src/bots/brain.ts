@@ -13,7 +13,7 @@ import { replay, ME, looksFor } from '../sim/auction';
 import { promoReach, expirePromotions } from '../sell/promote';
 import { stepAuction, newSimState, type SimEnv, type SimState } from '../sim/auctionSim';
 import { world, mySellerView, getListing, isUserListing, isTopRatedPlus } from '../sim/market';
-import { sellerFees, TRP_DISCOUNT } from '../economy/economy';
+import { sellerFees, fvfDiscountFor } from '../economy/economy';
 import { recordSales } from '../store/live';
 import { botQuestion, botOfferMessage, offerResponseText, feedbackComment } from './templates';
 import { ANSWER_MOOD, answerClaims, answerReply, followUpText, type FollowUp } from './answers';
@@ -25,6 +25,8 @@ import { offerThresholds } from '../sell/offerRules';
 import { couponAtSale, settleCouponAfterSale, settleEndedCoupons } from '../sell/coupons';
 import { buyerPrice, couponVisible } from '../pricing/coupons';
 import { LOST_AFTER } from '../shipping/tracker';
+import { gradeMult, gradeTag } from '../pricing/grades';
+import { maybeFollow } from '../sell/store';
 import { SLOT_COUNT } from '../sim/world';
 
 /*
@@ -121,6 +123,12 @@ export function valuationFor(L: UserListing, now: number): Valuation {
     v.factors.push({ label: 'Top Rated Plus', mult: 1.02 });
     v.value = round2(v.value * 1.02);
   }
+  if (L.grade) {
+    // a graded item: buyers know exactly what they're getting, and a high grade is worth more
+    const m = gradeMult(L.grade.score, L.truth.condition);
+    v.factors.push({ label: `Graded ${gradeTag(L.grade.score)}`, mult: round2(m) });
+    v.value = round2(v.value * m);
+  }
   const boost = L.charity && charityById(L.charity.id) ? charityBoost(L.charity.pct) : 0;
   if (boost > 0) {
     v.factors.push({ label: 'Charity listing', mult: round2(1 + boost) });
@@ -175,7 +183,7 @@ export function createSale(listingId: string, buyerId: string, price: number, vi
   // a coupon in the title: a Buy It Now buyer pays the lower price (the coupon money covers it)
   const atSale = couponAtSale(L, price, via);
   price = atSale.price;
-  const fees = sellerFees(price, L.shipping, 0, isTopRatedPlus(L) ? TRP_DISCOUNT : 0);
+  const fees = sellerFees(price, L.shipping, 0, fvfDiscountFor(isTopRatedPlus(L)));
   // a charity listing gives its share of the price away, and the fee is credited on that part
   const charity = L.charity && L.charity.pct > 0 && charityById(L.charity.id) ? L.charity : null;
   const split = charity ? charitySplit(round2(price), L.shipping, fees.fvf, charity.pct) : null;
@@ -238,6 +246,7 @@ export function createSale(listingId: string, buyerId: string, price: number, vi
   addLedger('fee_fvf', -fees.fvf, `Final value fee (13%${split ? ', credited on the donated part' : ''}) · ${L.title}`, saleId);
   if (charity && split && split.donation > 0) addLedger('donation', -split.donation, `Donation to ${charityById(charity.id)!.name} (${Math.round(charity.pct * 100)}%) · ${L.title}`, saleId);
   settleCouponAfterSale(L.id, atSale.used, buyer.handle);
+  maybeFollow(buyer.id, saleId);
   recordSales([{ itemId: L.itemId, ev: { t, price: sale.price, cond: L.condition, src: 'me' } }]);
   notify('sold', `💰 You sold it! ${money(price)}`, `${L.title} sold to ${buyer.handle}. Ship it within ${L.handlingMin + 6} minutes.`, `/sale/${saleId}`);
   if (useGame.getState().settings.autoShip) shipSale(saleId);
@@ -722,7 +731,7 @@ export function multiBuy(L: UserListing, b: Bot, t: number, r: Rng): boolean {
 }
 
 /** A bot makes an offer on the player's fixed-price listing. True if it ended in a sale. */
-function botOffer(L: UserListing, b: Bot, wtp: number, t: number, r: Rng, fixed?: { amount: number; message: string }): boolean {
+export function botOffer(L: UserListing, b: Bot, wtp: number, t: number, r: Rng, fixed?: { amount: number; message: string }): boolean {
   const st = useGame.getState();
   const active = st.botOffers.filter((o) => o.listingId === L.id && (o.status === 'pending' || o.status === 'countered'));
   if (active.length >= 3 || active.some((o) => o.botId === b.id)) return false;

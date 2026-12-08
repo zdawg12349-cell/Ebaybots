@@ -6,6 +6,7 @@ import { MiniChart } from '../../components/MiniChart';
 import { cx, money, dateTime } from '../../format';
 import { TabHeader } from './MyBotBay';
 import type { LedgerType } from '../../../store/types';
+import { MoneyHelp, PayPlans } from './MoneyHelp';
 
 const TYPE_LABEL: Record<LedgerType, string> = {
   start: 'Starting balance',
@@ -21,13 +22,18 @@ const TYPE_LABEL: Record<LedgerType, string> = {
   insurance: 'Shipping insurance',
   donation: 'Charity donation',
   coupon: 'Coupon',
+  grading: 'Grading',
+  store: 'Store subscription',
+  instant_sale: 'Instant Sell',
+  paylater: 'Pay in 4',
+  late_fee: 'Late fee',
 };
 
 const GROUPS: { id: string; label: string; types: LedgerType[] | null }[] = [
   { id: 'all', label: 'All', types: null },
-  { id: 'in', label: 'Money in', types: ['sale', 'refund_in', 'reward', 'bonus', 'start'] },
-  { id: 'out', label: 'Purchases', types: ['purchase'] },
-  { id: 'fees', label: 'Fees & labels', types: ['fee_fvf', 'fee_promo', 'label', 'insurance', 'coupon'] },
+  { id: 'in', label: 'Money in', types: ['sale', 'instant_sale', 'refund_in', 'reward', 'bonus', 'start'] },
+  { id: 'out', label: 'Purchases', types: ['purchase', 'paylater'] },
+  { id: 'fees', label: 'Fees & labels', types: ['fee_fvf', 'fee_promo', 'label', 'insurance', 'coupon', 'grading', 'store', 'late_fee'] },
   { id: 'refunds', label: 'Refunds', types: ['refund_in', 'refund_out'] },
   { id: 'charity', label: 'Charity', types: ['donation'] },
 ];
@@ -108,6 +114,8 @@ export default function WalletPage() {
           </div>
         </div>
       </div>
+      <PayPlans />
+      <MoneyHelp />
       <section className="card p-5">
         <h2 className="mb-3 font-bold">Balance over time</h2>
         <MiniChart data={series} label="BotBay balance over time" stepped height={220} />

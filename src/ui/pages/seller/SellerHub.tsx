@@ -1,13 +1,13 @@
 import { lazy, Suspense, type ComponentType } from 'react';
 import { Link, NavLink, Navigate, useParams } from 'react-router-dom';
-import { LayoutDashboard, Tag, PackageCheck, Archive, FileText, HandCoins, MessageCircleQuestion, Gauge, Search, Megaphone, Plus, type LucideIcon } from 'lucide-react';
+import { LayoutDashboard, Tag, PackageCheck, Archive, FileText, HandCoins, MessageCircleQuestion, Gauge, Search, Megaphone, Plus, Store, type LucideIcon } from 'lucide-react';
 import { useGame } from '../../../store/game';
 import { PageSkeleton } from '../../components/PageSkeleton';
 import { ErrorBoundary } from '../../components/ErrorBoundary';
 import { cx } from '../../format';
 import { useTitle } from '../../hooks';
 
-export type HubTab = 'overview' | 'active' | 'orders' | 'unsold' | 'drafts' | 'offers' | 'questions' | 'performance' | 'research' | 'marketing';
+export type HubTab = 'overview' | 'active' | 'orders' | 'unsold' | 'drafts' | 'offers' | 'questions' | 'performance' | 'research' | 'marketing' | 'store';
 
 const TABS: { id: HubTab; label: string; icon: LucideIcon; group: '' | 'Listings' | 'Grow' }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: '' },
@@ -20,6 +20,7 @@ const TABS: { id: HubTab; label: string; icon: LucideIcon; group: '' | 'Listings
   { id: 'performance', label: 'Performance', icon: Gauge, group: 'Grow' },
   { id: 'research', label: 'Product research', icon: Search, group: 'Grow' },
   { id: 'marketing', label: 'Marketing', icon: Megaphone, group: 'Grow' },
+  { id: 'store', label: 'Store', icon: Store, group: 'Grow' },
 ];
 
 /** old/alternate names that may appear in saved notifications */
@@ -36,6 +37,7 @@ const PAGES: Record<HubTab, ComponentType> = {
   performance: lazy(() => import('./Performance')),
   research: lazy(() => import('./Research')),
   marketing: lazy(() => import('./Marketing')),
+  store: lazy(() => import('./StoreTab')),
 };
 
 export default function SellerHub() {

@@ -62,6 +62,7 @@ function CouponBox({ L, onCreate }: { L: UserListing; onCreate: () => void }) {
 }
 
 export function MyListingPanel({ L }: { L: UserListing }) {
+  const store = useGame((st) => st.store);
   const now = useNow(1000);
   const offers = useGame((s) => s.botOffers.filter((o) => o.listingId === L.id && o.status === 'pending').length);
   const sale = useGame((s) => s.sales.find((x) => x.listingId === L.id));
@@ -198,6 +199,11 @@ export function MyListingPanel({ L }: { L: UserListing }) {
       <Link to="/sh/active" className="link block text-center text-sm font-semibold">
         Manage in Seller Hub
       </Link>
+      {store && (
+        <Link to={`/str/${store.slug}`} className="link block text-center text-xs" data-testid="listing-store-link">
+          In your store: {store.name}
+        </Link>
+      )}
       <Modal
         open={couponOpen}
         onClose={() => setCouponOpen(false)}

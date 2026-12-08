@@ -14,6 +14,7 @@ import { recordSales } from '../store/live';
 import { dropSafetyCopy } from '../lib/persist';
 import { getListing, isActive, isUserListing, sellerOf } from '../sim/market';
 import { reserveForMe, botMessage, buyBlocker, stockOf } from '../sim/actions';
+import { payLaterBlocker, payLaterOverdue, payLaterSchedule, startPlan } from './payLater';
 import { ME } from '../sim/auction';
 
 /*
@@ -266,10 +267,13 @@ export function placeOrder(
   choices: DeliveryChoices = {},
   give?: CheckoutDonation,
   codes: string[] = [],
+  payLater = false,
 ): PlaceResult {
   const now = simNow();
   const st = useGame.getState();
   if (!lines.length) return { ok: false, error: 'Your order is empty.' };
+  const overdue = payLaterOverdue(now);
+  if (overdue > 0) return { ok: false, error: `You have an overdue Pay in 4 payment of ${money(overdue)}. Pay it first (My BotBay › Wallet).` };
   // re-validate every line against the live market
   for (const ln of lines) {
     const L = getListing(ln.listingId);
@@ -281,7 +285,18 @@ export function placeOrder(
     if (blocked) return { ok: false, error: `“${L.title}”: ${blocked}` };
   }
   const totals = computeTotals(lines, useBotBucks, choices, give, codes);
-  if (totals.charge > st.wallet + 1e-6) return { ok: false, error: `Insufficient BotBay balance. You need ${money(totals.charge)} but have ${money(st.wallet)}. Sell something first!` };
+  // Pay in 4 splits the order (not the donation, which is paid now)
+  const financed = round2(totals.charge - totals.donation);
+  if (payLater) {
+    const why = payLaterBlocker(financed, now);
+    if (why) return { ok: false, error: why };
+  }
+  const dueNow = payLater ? round2(payLaterSchedule(financed, now).today + totals.donation) : totals.charge;
+  if (dueNow > st.wallet + 1e-6)
+    return {
+      ok: false,
+      error: `Insufficient BotBay balance. You need ${money(dueNow)} but have ${money(st.wallet)}. Sell something first${payLater ? '' : ', use Instant Sell, or try Pay in 4'}!`,
+    };
 
   const geo = locateAddress(address.city, address.region, address.country);
   const to: Place = geo ?? st.profile.home;
@@ -425,6 +440,7 @@ export function placeOrder(
     orderId,
   );
   if (totals.donation > 0 && give) addLedger('donation', -totals.donation, `Donation to ${charityById(give.charityId)!.name} (${Math.round(give.pct * 100)}% of order ${orderNumber})`, orderId);
+  if (payLater) startPlan(orderId, orderNumber, financed, now);
   recordSales(live);
   if (earned > 0) notify('system', `You earned ${money(earned)} in BotBucks`, 'BotBucks are applied automatically at your next checkout if you choose.', '/my/wallet', { toast: false });
 

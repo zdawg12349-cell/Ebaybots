@@ -4,6 +4,9 @@ import { useGame, simNow, notify } from '../store/game';
 import { startingWorth } from '../inventory/inventory';
 import type { GameState, Sale } from '../store/types';
 import { mySellerLevel } from '../sim/market';
+import { gradeFactor } from '../pricing/grades';
+import { storeOpen, STORE_FVF_DISCOUNT } from '../sell/store';
+import { payLaterOwed } from '../checkout/payLater';
 import { ME } from '../sim/auction';
 
 /* ───────────────────────── fees ───────────────────────── */
@@ -24,6 +27,19 @@ export const TRP_DISCOUNT = 0.1;
  * Final value fee is charged on the total amount (item + shipping), like the real thing.
  * `fvfDiscount` is the Top Rated Plus discount (0.1 = 10% off the fee) when it applies.
  */
+/** The player's final value fee discount: Top Rated Plus and an open store (5%) stack. */
+export function fvfDiscountFor(trp: boolean): number {
+  const store = storeOpen() ? STORE_FVF_DISCOUNT : 0;
+  return Math.round((1 - (1 - (trp ? TRP_DISCOUNT : 0)) * (1 - store)) * 10000) / 10000;
+}
+
+/** "13%", "11.7%, Top Rated Plus", "12.4%, store" … */
+export function fvfLabel(trp: boolean): string {
+  const d = fvfDiscountFor(trp);
+  const why = [trp && 'Top Rated Plus', storeOpen() && 'store'].filter(Boolean).join(' + ');
+  return `${Math.round(FVF_RATE * 100 * (1 - d) * 10) / 10}%${why ? `, ${why}` : ''}`;
+}
+
 export function sellerFees(price: number, shipping: number, promoRate: number, fvfDiscount = 0): FeeBreakdown {
   const gross = round2(price + shipping);
   const fvf = round2(gross * FVF_RATE * (1 - fvfDiscount));
@@ -65,10 +81,14 @@ export function computeStats(st: GameState = useGame.getState()) {
   const invValue = st.inventory
     .filter((i) => !i.soldAt && !i.listingId)
     .reduce(
-      (a, i) => a + fairValue(getItem(i.wrongItemId ?? i.itemId), i.condition, now) * (i.scam === 'knockoff' ? 0.1 : i.scam === 'printout' || i.scam === 'bricks' || i.scam === 'empty' ? 0 : 1),
+      (a, i) =>
+        a +
+        fairValue(getItem(i.wrongItemId ?? i.itemId), i.condition, now) * gradeFactor(i) * (i.scam === 'knockoff' ? 0.1 : i.scam === 'printout' || i.scam === 'bricks' || i.scam === 'empty' ? 0 : 1),
       0,
     );
-  const listedValue = st.inventory.filter((i) => !i.soldAt && i.listingId).reduce((a, i) => a + fairValue(getItem(i.wrongItemId ?? i.itemId), i.condition, now) * (i.scam ? 0.1 : 1), 0);
+  const listedValue = st.inventory
+    .filter((i) => !i.soldAt && i.listingId)
+    .reduce((a, i) => a + fairValue(getItem(i.wrongItemId ?? i.itemId), i.condition, now) * gradeFactor(i) * (i.scam ? 0.1 : 1), 0);
   // paid-for items not yet in inventory (on the way / awaiting a decision) count at their fair value when bought
   const pendingValue = st.purchases.filter((p) => !p.invId && p.status !== 'auth_failed' && p.decision !== 'refunded' && p.decision !== 'returned').reduce((a, p) => a + p.fairAtPurchase, 0);
   const spent = -st.ledger.filter((l) => l.type === 'purchase').reduce((a, l) => a + l.amount, 0);
@@ -81,7 +101,8 @@ export function computeStats(st: GameState = useGame.getState()) {
     .map((s) => ({ title: s.title, cost: s.costBasis, net: round2(s.net - s.label), profit: saleProfit(s), saleId: s.id, itemId: s.itemId }))
     .sort((a, b) => b.profit - a.profit);
   const realized = round2(flips.reduce((a, f) => a + f.profit, 0));
-  const netWorth = round2(st.wallet + st.botbucks + invValue + listedValue + pendingValue);
+  // what's still owed on Pay in 4 is money you don't have yet
+  const netWorth = round2(st.wallet + st.botbucks + invValue + listedValue + pendingValue - payLaterOwed(st));
   // profit is measured from day one's net worth, so the closet you start with isn't counted as a gain
   const startWorth = st.stats.startWorth ?? startingWorth(st.inventory.filter((i) => i.source === 'closet'));
   const scamsAvoided = st.stats.scamsReported + st.purchases.filter((p) => p.status === 'auth_failed').length;

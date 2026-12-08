@@ -17,6 +17,7 @@ import { feedbackComment } from '../bots/templates';
 import { createSale } from '../bots/brain';
 import { CHARITY_PCTS, charityById } from './charity';
 import { judgeAnswer, type AnswerJudgement } from '../bots/answers';
+import { alertFollowers } from './store';
 import { settleEndedCoupons } from './coupons';
 
 export const AUCTION_DURATIONS = [3, 5, 10, 15, 30, 60, 180, 1440]; // sim-minutes
@@ -152,6 +153,7 @@ export function listableBlocker(invId: string | null | undefined): string | null
   if (!inv) return 'That item is no longer in your inventory.';
   if (inv.soldAt || st.sales.some((x) => x.invId === invId && x.status !== 'cancelled' && x.status !== 'returned')) return 'You’ve already sold this item.';
   if (st.listings.some((l) => l.invId === invId && l.status === 'active')) return 'This item is already listed.';
+  if (inv.grading) return 'This item is at the grader.';
   const p = inv.purchaseId ? st.purchases.find((x) => x.id === inv.purchaseId) : undefined;
   if (p && (p.decision === 'return_open' || p.decision === 'returned' || p.decision === 'refunded')) return 'This item has a return open, so it can’t be listed.';
   return null;
@@ -168,6 +170,9 @@ export function createListing(f: SellForm, draftId?: string): { ok: boolean; id?
   const errors = validateSellForm(f);
   const blocked = listableBlocker(f.invId);
   if (blocked) errors.limits = blocked;
+  // a graded item's condition is printed on its case
+  const graded = f.invId ? useGame.getState().inventory.find((i) => i.id === f.invId && i.grade?.authentic) : undefined;
+  if (graded && f.condition !== graded.condition) errors.condition = `This item is graded: its condition is ${CONDITION_LABEL[graded.condition]}.`;
   if (Object.keys(errors).length) return { ok: false, errors };
   const now = simNow();
   const item = getItem(f.itemId!);
@@ -234,6 +239,7 @@ export function createListing(f: SellForm, draftId?: string): { ok: boolean; id?
       closet: !f.invId,
       ...(f.autoRelist ? { relist: { left: f.autoRelist, dropPct: f.relistDrop ?? 0, floor: f.relistDrop && f.relistFloor?.trim() ? round2(num(f.relistFloor)) : 0.99, done: 0 } } : {}),
       ...(f.charityId && charityById(f.charityId) && f.charityPct ? { charity: { id: f.charityId, pct: f.charityPct } } : {}),
+      ...(graded?.grade ? { grade: { score: graded.grade.score, cert: graded.grade.cert } } : {}),
     };
     s.listings.unshift(L);
     if (f.invId) {
@@ -242,6 +248,8 @@ export function createListing(f: SellForm, draftId?: string): { ok: boolean; id?
     }
     if (draftId) s.drafts = s.drafts.filter((d) => d.id !== draftId);
   });
+  // store followers hear about it
+  alertFollowers(id);
   return { ok: true, id };
 }
 

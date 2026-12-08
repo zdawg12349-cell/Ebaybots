@@ -25,6 +25,7 @@ const HelpPage = lazy(() => import('./ui/pages/HelpPage'));
 const AuthCenter = lazy(() => import('./ui/pages/AuthCenter'));
 const DealsPage = lazy(() => import('./ui/pages/DealsPage'));
 const SaleDetail = lazy(() => import('./ui/pages/seller/SaleDetail'));
+const StorePage = lazy(() => import('./ui/pages/StorePage'));
 const NotFound = lazy(() => import('./ui/pages/NotFound'));
 
 function useThemeSync() {
@@ -69,6 +70,7 @@ export function App() {
           <Route path="b/:cat" element={<BrowseRedirect />} />
           <Route path="itm/:id" element={<ListingPage />} />
           <Route path="usr/:id" element={<ProfilePage />} />
+          <Route path="str/:slug" element={<StorePage />} />
           <Route path="cart" element={<CartPage />} />
           <Route path="checkout" element={<CheckoutPage />} />
           <Route path="checkout/done/:orderId" element={<OrderConfirmation />} />

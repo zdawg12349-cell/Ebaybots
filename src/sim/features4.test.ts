@@ -1,11 +1,11 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeAll } from 'vitest';
-import { useGame, simNow, warp } from '../store/game';
-import { getItem } from '../catalog';
+import { useGame, simNow, warp, addLedger, refundPurchaseMoney } from '../store/game';
+import { getItem, getCatalog } from '../catalog';
 import { getBots } from '../bots/botGen';
 import { MIN, round2, fairValue } from '../pricing/market';
 import { pickListings } from '../search/query';
-import { getListing } from './market';
+import { getListing, world } from './market';
 import { stepAll } from './engine';
 import { buyBlocker } from './actions';
 import { computeTotals, placeOrder } from '../checkout/checkout';
@@ -14,11 +14,17 @@ import { CHARITIES, CHECKOUT_DONATION_PCTS, checkoutDonation, totalDonated } fro
 import { offerThresholds, setListingAutoOffers, setOfferRules } from '../sell/offerRules';
 import { buyerPrice, couponOff, couponText, couponVisible, fitCouponText, stripCouponText } from '../pricing/coupons';
 import { addCouponToTitle, createCoupon, removeCoupon, settleEndedCoupons } from '../sell/coupons';
+import { MAX_FOLLOWER_VISITS, STORE_FEE, STORE_FVF_DISCOUNT, STORE_PERIOD, openStore, processStore, setAutoRenew, setFeatured, storeBySlug, storeRequirements } from '../sell/store';
+import { FVF_RATE, fvfDiscountFor, fvfLabel } from '../economy/economy';
+import { instantBlocker, instantOffer, instantSell } from '../sell/instantSell';
+import { LATE_FEE, PAY4_CAP, payLaterAvailable, payLaterBlocker, payLaterLimit, payLaterOverdue, payLaterOwed, payLaterSchedule, payOff, processPlans, shiftPlans } from '../checkout/payLater';
+import { GRADE_TIME, canGradeCategory, gradeBlocker, gradeMult, gradeOdds, gradingFee, inventoryValue, processGrading, rawValue, rollGrade, sendForGrading } from '../sell/grading';
 import { answerClaims, judgeAnswer, questionTopic, type AnswerListing } from '../bots/answers';
-import { askerMood, createSale, processMyListings, saleProblem } from '../bots/brain';
-import { answerQuestion, createListing, endListing } from '../sell/sell';
+import { askerMood, botOffer, createSale, processMyListings, saleProblem, valuationFor } from '../bots/brain';
+import { Rng } from '../lib/rng';
+import { answerQuestion, createListing, endListing, listableBlocker } from '../sell/sell';
 import { sellFormFromInventory } from '../inventory/inventory';
-import type { Address, InventoryItem } from '../store/types';
+import type { Address, InventoryItem, StoreTheme } from '../store/types';
 import type { Listing, UserListing } from './types';
 
 beforeAll(() => {
@@ -208,8 +214,7 @@ describe('answers to buyer questions: what bots do next', () => {
     expect(listingNow(L.id).watcherIds).not.toContain(botId);
   });
 
-  it('other shoppers read the Q&A: helpful answers help a little, rude ones hurt', async () => {
-    const { valuationFor } = await import('../bots/brain');
+  it('other shoppers read the Q&A: helpful answers help a little, rude ones hurt', () => {
     const A = myListing();
     const B = myListing({}, addInventory({ itemId: A.itemId, condition: A.condition }));
     const base = valuationFor(listingNow(A.id), simNow()).value;
@@ -370,27 +375,29 @@ describe('automatic answers to offers', () => {
   });
 
   it('an offer at or above the auto-accept amount sells; one below auto-decline never reaches you', () => {
+    const offer = (L: UserListing, amount: number, botIdx: number) => botOffer(listingNow(L.id), getBots()[botIdx], amount * 2, simNow(), new Rng(botIdx), { amount, message: 'test' });
     // this listing's own auto-accept amount
     const A = myListing({ acceptOffers: true });
-    const at = Math.floor(listingNow(A.id).price * 0.6);
-    expect(setListingAutoOffers(A.id, at - 1, 0).ok).toBe(true);
-    const qa = ask(A, 'Would you take a bit less?');
-    answerQuestion(qa, `I can do $${at} for you.`);
-    letBotsRead(qa);
-    expect(questionNow(qa).reaction!.outcome).toBe('bought');
+    const p = listingNow(A.id).price;
+    expect(setListingAutoOffers(A.id, round2(p * 0.8), 0).ok).toBe(true);
+    expect(offer(A, Math.floor(p * 0.7), 20)).toBe(false);
+    expect(useGame.getState().botOffers.find((o) => o.listingId === A.id)).toMatchObject({ status: 'pending', amount: Math.floor(p * 0.7) });
+    expect(offer(A, Math.ceil(p * 0.85), 21)).toBe(true);
     expect(listingNow(A.id).status).toBe('sold');
-    expect(useGame.getState().sales.find((s) => s.listingId === A.id)).toMatchObject({ via: 'offer', price: at });
+    expect(useGame.getState().sales.find((s) => s.listingId === A.id)).toMatchObject({ via: 'offer', price: Math.ceil(p * 0.85), buyerId: getBots()[21].id });
     expect(useGame.getState().notifications.some((n) => n.title.startsWith('Offer auto-accepted'))).toBe(true);
 
     // the store-wide rule: decline offers under 70% of the price
     setOfferRules(0, 70);
     const B = myListing({ acceptOffers: true });
-    const low = Math.floor(listingNow(B.id).price * 0.6);
-    const qb = ask(B, 'Would you take a bit less?');
-    answerQuestion(qb, `I can do $${low} for you.`);
-    letBotsRead(qb);
-    expect(useGame.getState().botOffers.some((o) => o.listingId === B.id && o.amount === low)).toBe(false);
+    const q = listingNow(B.id).price;
+    expect(offer(B, Math.floor(q * 0.6), 22)).toBe(false);
+    expect(useGame.getState().botOffers.some((o) => o.listingId === B.id)).toBe(false);
     expect(useGame.getState().notifications.some((n) => n.title.startsWith('Offer auto-declined') && n.body.includes(listingNow(B.id).title))).toBe(true);
+    // and the store-wide auto-accept, as a share of the price
+    setOfferRules(90, 70);
+    expect(offer(B, Math.ceil(q * 0.92), 23)).toBe(true);
+    expect(listingNow(B.id).status).toBe('sold');
     setOfferRules(0, 0);
   });
 
@@ -552,5 +559,387 @@ describe('the player’s own coupons', () => {
     // and the money only ever comes back once
     settleEndedCoupons();
     expect(couponLedger(ended.id)).toBe(0);
+  });
+});
+
+/* ───────────────────────── grading ───────────────────────── */
+
+describe('grading service', () => {
+  const card = () => getCatalog().items.find((i) => i.categoryId === 'tcg-singles' && fairValue(i, 'NEW_IN_BOX', simNow()) > 150 && fairValue(i, 'NEW_IN_BOX', simNow()) < 450)!;
+  const invNow = (id: string) => useGame.getState().inventory.find((i) => i.id === id)!;
+
+  it('takes collectibles only, and not what’s listed or already graded', () => {
+    const phone = addInventory();
+    expect(canGradeCategory(phone.itemId)).toBe(false);
+    expect(gradeBlocker(phone)).toMatch(/takes trading/);
+    const c = addInventory({ itemId: card().id, condition: 'NEW_IN_BOX' });
+    expect(gradeBlocker(c)).toBeNull();
+    const listed = addInventory({ itemId: card().id, condition: 'NEW_IN_BOX' });
+    myListing({}, listed);
+    expect(gradeBlocker(invNow(listed.id))).toMatch(/already listed/);
+  });
+
+  it('costs a fee by value, takes time, blocks listing meanwhile, then comes back with a grade', () => {
+    const c = addInventory({ itemId: card().id, condition: 'NEW_IN_BOX' });
+    const raw = rawValue(c);
+    const fee = gradingFee(raw, 'standard');
+    expect(fee).toBe(raw < 100 ? 15 : raw < 500 ? 25 : 50);
+    expect(gradingFee(raw, 'express')).toBe(fee * 2 + 10);
+    const w0 = wallet();
+    expect(sendForGrading(c.id, 'standard')).toMatchObject({ ok: true, fee });
+    expect(round2(w0 - wallet())).toBe(fee);
+    expect(useGame.getState().ledger.find((e) => e.type === 'grading' && e.ref === c.id)!.amount).toBe(-fee);
+    expect(sendForGrading(c.id, 'standard').ok).toBe(false);
+    expect(createListing(sellFormFromInventory(invNow(c.id))).errors?.limits).toMatch(/at the grader/);
+
+    warp(GRADE_TIME.standard - 60_000);
+    processGrading(simNow());
+    expect(invNow(c.id).grade).toBeUndefined();
+    warp(2 * 60_000);
+    processGrading(simNow());
+    const g = invNow(c.id).grade!;
+    expect(g.authentic).toBe(true);
+    expect(gradeOdds('NEW_IN_BOX').map(([s]) => s)).toContain(g.score);
+    expect(g.cert).toMatch(/^\d{8}$/);
+    expect(invNow(c.id).grading).toBeUndefined();
+    expect(inventoryValue(invNow(c.id))).toBeCloseTo(round2(rawValue(c) * gradeMult(g.score, 'NEW_IN_BOX')), 1);
+    expect(useGame.getState().notifications.some((n) => n.title.startsWith('🏅 Graded CBG'))).toBe(true);
+  });
+
+  it('the grade follows the true condition; broken or incomplete items can’t grade high; fakes come back ungraded', () => {
+    for (const cond of ['NEW_IN_BOX', 'USED', 'PARTS'] as const) {
+      const scores = gradeOdds(cond).map(([s]) => s);
+      for (let k = 0; k < 6; k++) expect(scores).toContain(rollGrade(addInventory({ itemId: card().id, condition: cond })).score);
+    }
+    expect(rollGrade(addInventory({ itemId: card().id, condition: 'NEW_IN_BOX', broken: true })).score).toBeLessThanOrEqual(1.5);
+    expect(rollGrade(addInventory({ itemId: card().id, condition: 'NEW_IN_BOX', missing: ['case'] })).score).toBeLessThanOrEqual(6);
+    const fake = addInventory({ itemId: card().id, condition: 'NEW_IN_BOX', scam: 'knockoff' });
+    const w0 = wallet();
+    sendForGrading(fake.id, 'express');
+    warp(GRADE_TIME.express + 1000);
+    processGrading(simNow());
+    expect(invNow(fake.id).grade).toMatchObject({ authentic: false, score: 0 });
+    expect(wallet()).toBeLessThan(w0); // the fee isn't refunded
+    expect(inventoryValue(invNow(fake.id))).toBeCloseTo(round2(rawValue(fake) * 0.1), 1);
+  });
+
+  it('a graded item lists with its grade and true condition, and buyers value it by the grade', () => {
+    const c = addInventory({ itemId: card().id, condition: 'NEW_IN_BOX' });
+    useGame.setState((s) => {
+      s.inventory.find((i) => i.id === c.id)!.grade = { score: 10, authentic: true, cert: '12345678', gradedAt: simNow(), fee: 25 };
+    });
+    const f = sellFormFromInventory(invNow(c.id));
+    expect(f.title.startsWith('CBG 10 ')).toBe(true);
+    expect(f.title.length).toBeLessThanOrEqual(80);
+    expect(f.specifics[0]).toEqual(['Graded', 'CBG 10 (Gem Mint)']);
+    expect(f.description).toMatch(/certification #12345678/);
+    // the condition is on the case
+    expect(createListing({ ...f, condition: 'USED' }).errors?.condition).toMatch(/graded/);
+    const L = myListing({ title: f.title, description: f.description, specifics: f.specifics, price: f.price }, invNow(c.id));
+    expect(L.grade).toEqual({ score: 10, cert: '12345678' });
+    const plain = myListing({}, addInventory({ itemId: c.itemId, condition: 'NEW_IN_BOX' }));
+    const v = valuationFor(listingNow(L.id), simNow());
+    expect(v.factors.some((x) => x.label === 'Graded CBG 10')).toBe(true);
+    expect(v.value).toBeGreaterThan(valuationFor(listingNow(plain.id), simNow()).value * 1.25);
+  });
+
+  it('is not a money machine: on average the extra value barely covers the fee and the selling fees', () => {
+    for (const cond of ['NEW_IN_BOX', 'NEW_OTHER', 'LIKE_NEW', 'USED', 'FAIR', 'PARTS'] as const) {
+      const odds = gradeOdds(cond);
+      const total = odds.reduce((a, [, w]) => a + w, 0);
+      const ev = odds.reduce((a, [s, w]) => a + gradeMult(s, cond) * w, 0) / total;
+      expect(ev).toBeGreaterThan(1);
+      expect(ev).toBeLessThan(1.12);
+      // a cheap item: the expected extra (after ~13% selling fees) is less than the fee
+      for (const value of [20, 60, 120]) expect((ev - 1) * value * 0.87).toBeLessThan(gradingFee(value, 'standard'));
+    }
+    // a 10 is the jackpot, and it's rare
+    const nib = gradeOdds('NEW_IN_BOX');
+    expect(nib.find(([s]) => s === 10)![1] / nib.reduce((a, [, w]) => a + w, 0)).toBeLessThanOrEqual(0.1);
+  });
+});
+
+/* ───────────────────────── the player's store ───────────────────────── */
+
+describe('your own store', () => {
+  const store = () => useGame.getState().store;
+  const setSalesDone = (n: number) =>
+    useGame.setState((s) => {
+      s.sales.forEach((x, i) => {
+        x.status = i < n ? 'completed' : 'awaiting_shipment';
+      });
+      s.stats.lateShipments = 0;
+      s.stats.claimsAgainstMe = 0;
+    });
+
+  it('needs 3 delivered sales and good standing, then costs $9.95 a week', () => {
+    expect(useGame.getState().sales.length).toBeGreaterThanOrEqual(3);
+    setSalesDone(2);
+    const r0 = openStore('Retro Vault', 'Cards, coins and games. Ships fast.', 'violet');
+    expect(r0.ok).toBe(false);
+    expect(r0.error).toMatch(/Sell 1 more item/);
+    setSalesDone(3);
+    expect(storeRequirements()).toMatchObject({ salesOk: true, standingOk: true, met: true });
+    expect(openStore('R', '', 'violet').error).toMatch(/at least 3/);
+    expect(openStore('Retro Vault', '', 'gold' as StoreTheme).error).toMatch(/colour/);
+    const w0 = wallet();
+    expect(openStore('Retro Vault', 'Cards, coins and games. Ships fast.', 'violet')).toEqual({ ok: true });
+    expect(round2(w0 - wallet())).toBe(STORE_FEE);
+    expect(store()).toMatchObject({ name: 'Retro Vault', slug: 'retro-vault', status: 'open', autoRenew: true, followers: [] });
+    expect(store()!.paidUntil - simNow()).toBeCloseTo(STORE_PERIOD, -4);
+    expect(useGame.getState().ledger[0]).toMatchObject({ type: 'store', amount: -STORE_FEE });
+    expect(storeBySlug('retro-vault')).toBeTruthy();
+    expect(openStore('Again', '', 'teal').ok).toBe(false);
+  });
+
+  it('takes 5% off the final value fee while it’s open', () => {
+    const L = myListing();
+    const sid = createSale(L.id, getBots()[30].id, L.price, 'offer', simNow())!;
+    const sale = useGame.getState().sales.find((s) => s.id === sid)!;
+    expect(sale.fvf).toBeCloseTo(round2((sale.price + sale.shipping) * FVF_RATE * (1 - STORE_FVF_DISCOUNT)), 2);
+    expect(fvfLabel(false)).toBe('12.4%, store');
+  });
+
+  it('followers hear about new listings and come to look (a few at most)', () => {
+    const L0 = myListing();
+    const topId = getItem(L0.itemId).topId;
+    const fans = getBots()
+      .filter((b) => b.interests.includes(topId) && b.personality !== 'scammer')
+      .slice(0, 12)
+      .map((b) => b.id);
+    useGame.setState((s) => {
+      s.store!.followers = fans;
+    });
+    const L = myListing({}, addInventory({ itemId: L0.itemId, condition: L0.condition }));
+    const visits = listingNow(L.id).pendingBuyers ?? [];
+    expect(visits.length).toBeGreaterThan(0);
+    expect(visits.length).toBeLessThanOrEqual(MAX_FOLLOWER_VISITS);
+    expect(visits.every((v) => fans.includes(v.id) && v.at > simNow() && v.at <= simNow() + 21 * MIN)).toBe(true);
+  });
+
+  it('buyers may follow the store after a sale', () => {
+    const before = store()!.followers.length;
+    let followed = 0;
+    for (let k = 0; k < 12; k++) {
+      const L = myListing();
+      const b = getBots().filter((x) => x.personality === 'collector' && !store()!.followers.includes(x.id))[k];
+      createSale(L.id, b.id, L.price, 'bin', simNow());
+      if (store()!.followers.includes(b.id)) followed++;
+    }
+    expect(followed).toBeGreaterThan(0);
+    expect(followed).toBeLessThan(12);
+    expect(store()!.followers.length).toBe(before + followed);
+    expect(useGame.getState().notifications.some((n) => n.title.endsWith('followed your store'))).toBe(true);
+  });
+
+  it('featured items: up to 4 active listings', () => {
+    const ls = [myListing(), myListing(), myListing(), myListing(), myListing()];
+    expect(setFeatured(ls.map((l) => l.id)).ok).toBe(false);
+    expect(setFeatured(ls.slice(0, 4).map((l) => l.id)).ok).toBe(true);
+    expect(store()!.featured).toHaveLength(4);
+    endListing(ls[0].id);
+    processStore(simNow());
+    expect(store()!.featured).toEqual(ls.slice(1, 4).map((l) => l.id));
+  });
+
+  it('renews each week while there’s money; if there isn’t, it just closes (nothing owed)', () => {
+    const until = store()!.paidUntil;
+    warp(until - simNow() + 1000);
+    const w0 = wallet();
+    processStore(simNow());
+    expect(round2(w0 - wallet())).toBe(STORE_FEE);
+    expect(store()!.paidUntil).toBe(until + STORE_PERIOD);
+    // not enough money for the next week
+    const keep = wallet();
+    useGame.setState((s) => {
+      s.wallet = 5;
+    });
+    warp(store()!.paidUntil - simNow() + 1000);
+    processStore(simNow());
+    expect(store()!.status).toBe('closed');
+    expect(wallet()).toBe(5);
+    expect(useGame.getState().notifications.some((n) => n.title === '🏪 Your store closed')).toBe(true);
+    useGame.setState((s) => {
+      s.wallet = keep;
+    });
+    // closed: no fee discount, no alerts; followers stay for when it reopens
+    expect(fvfDiscountFor(false)).toBe(0);
+    world().tick(simNow()); // a week went by: let the market catch up
+    const L = myListing();
+    expect(listingNow(L.id).pendingBuyers ?? []).toHaveLength(0);
+    const fans = store()!.followers.length;
+    expect(openStore('Retro Vault', '', 'teal').ok).toBe(true);
+    expect(store()!.followers.length).toBe(fans);
+    // turning renewal off closes it at the end of the week, with no more charges
+    setAutoRenew(false);
+    warp(store()!.paidUntil - simNow() + 1000);
+    const w1 = wallet();
+    processStore(simNow());
+    expect(store()!.status).toBe('closed');
+    expect(wallet()).toBe(w1);
+  });
+});
+
+/* ───────────────────────── running low on money ───────────────────────── */
+
+describe('instant sell: money now, at a price', () => {
+  const invNow = (id: string) => useGame.getState().inventory.find((i) => i.id === id)!;
+
+  it('pays 35–50% of what an item is worth, straight into the balance', () => {
+    const inv = addInventory({ condition: 'USED' });
+    const value = inventoryValue(inv);
+    const offer = instantOffer(inv);
+    expect(offer).toBeGreaterThanOrEqual(round2(value * 0.35) - 0.01);
+    expect(offer).toBeLessThanOrEqual(round2(value * 0.5) + 0.01);
+    const w0 = wallet();
+    expect(instantSell(inv.id)).toEqual({ ok: true, amount: offer });
+    expect(round2(wallet() - w0)).toBe(offer);
+    expect(invNow(inv.id)).toMatchObject({ instantSold: offer });
+    expect(invNow(inv.id).soldAt).toBeTruthy();
+    expect(useGame.getState().ledger[0]).toMatchObject({ type: 'instant_sale', amount: offer });
+    // gone: can't sell, list or return it again
+    expect(instantSell(inv.id).ok).toBe(false);
+    expect(listableBlocker(inv.id)).toMatch(/already sold/);
+  });
+
+  it('won’t buy fakes, empty boxes, or items that are listed', () => {
+    expect(instantBlocker(addInventory({ scam: 'knockoff' }))).toMatch(/counterfeit/);
+    expect(instantBlocker(addInventory({ scam: 'bricks' }))).toMatch(/nothing/);
+    const listed = addInventory();
+    myListing({}, listed);
+    expect(instantSell(listed.id).ok).toBe(false);
+    // broken things fetch half as much
+    const ok = addInventory({ condition: 'FAIR' });
+    const broken = addInventory({ itemId: ok.itemId, condition: 'FAIR', broken: true });
+    expect(instantOffer(broken)).toBeCloseTo(instantOffer(ok) * 0.5, 0);
+  });
+
+  it('can never be a money loop: it pays less than anything on the site sells for, even on sale', () => {
+    const now = simNow();
+    const cheap = pickListings((x) => x.format === 'bin' && !x.truth.scam && x.kind === 'bot', 400, 3);
+    let checked = 0;
+    for (const L of cheap) {
+      const inv = { ...addInventory({ itemId: L.itemId, condition: L.condition }), condition: L.condition };
+      // buy it at the listed price + shipping, sell it to BotBay: always a loss
+      expect(instantOffer(inv, now)).toBeLessThan(L.price + L.shipping);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(100);
+  });
+});
+
+describe('Pay in 4', () => {
+  const plansNow = () => useGame.getState().payPlans ?? [];
+  const clearPlans = () =>
+    useGame.setState((s) => {
+      s.payPlans = [];
+    });
+
+  it('a quarter today, the rest in three hourly payments; the limit grows with sales', () => {
+    clearPlans();
+    const s = payLaterSchedule(100);
+    expect(s.today).toBe(25);
+    expect(s.later.map((l) => l.amount)).toEqual([25, 25, 25]);
+    const odd = payLaterSchedule(99.99);
+    expect(round2(odd.today + odd.later.reduce((a, l) => a + l.amount, 0))).toBe(99.99);
+    expect(payLaterLimit()).toBeGreaterThanOrEqual(75);
+    expect(payLaterLimit()).toBeLessThanOrEqual(PAY4_CAP);
+    expect(payLaterBlocker(10)).toMatch(/or more/);
+    expect(payLaterBlocker(PAY4_CAP + 1)).toMatch(/limit/);
+  });
+
+  it('checkout takes only the first payment; the rest come out on time, and you pay the full price in the end', () => {
+    clearPlans();
+    const L = botListing((x) => x.price + x.shipping > 30 && x.price + x.shipping < payLaterAvailable());
+    const t = computeTotals([line(L)], false);
+    const w0 = wallet();
+    const r = placeOrder([line(L)], ADDRESS, '4242', false, {}, undefined, [], true);
+    expect(r.ok).toBe(true);
+    const plan = plansNow()[0];
+    expect(plan).toMatchObject({ orderId: r.orderId, total: t.charge, status: 'active' });
+    expect(round2(w0 - wallet())).toBeCloseTo(plan.installments[0].amount, 2);
+    expect(useGame.getState().orders.find((o) => o.id === r.orderId)!.payPlan).toBe(plan.id);
+    expect(payLaterOwed()).toBeCloseTo(round2(t.charge - plan.installments[0].amount), 2);
+    // nothing is taken before it's due
+    processPlans(simNow());
+    expect(payLaterOwed()).toBeCloseTo(round2(t.charge - plan.installments[0].amount), 2);
+    for (let k = 1; k <= 3; k++) {
+      warp(plan.installments[k].due - simNow() + 1000);
+      processPlans(simNow());
+    }
+    expect(plansNow()[0].status).toBe('paid');
+    expect(payLaterOwed()).toBe(0);
+    expect(round2(w0 - wallet())).toBeCloseTo(t.charge, 2);
+    expect(plansNow()[0].installments.every((i) => !i.late)).toBe(true);
+  });
+
+  it('a missed payment is late: a capped fee, buying stops, and the next money in pays it first', () => {
+    clearPlans();
+    const L = botListing((x) => x.price + x.shipping > 40 && x.price + x.shipping < payLaterAvailable());
+    const keep = wallet();
+    const limit0 = payLaterLimit();
+    expect(placeOrder([line(L)], ADDRESS, '4242', false, {}, undefined, [], true).ok).toBe(true);
+    const plan = plansNow()[0];
+    useGame.setState((s) => {
+      s.wallet = 0;
+    });
+    warp(plan.installments[1].due - simNow() + 1000);
+    processPlans(simNow());
+    const ins = plansNow()[0].installments[1];
+    expect(ins.late).toBe(true);
+    expect(ins.fee).toBe(round2(Math.min(LATE_FEE, ins.amount * 0.25)));
+    expect(plansNow()[0].status).toBe('overdue');
+    expect(wallet()).toBe(0); // never negative
+    expect(useGame.getState().notifications.some((n) => n.title.startsWith('⚠️ Pay in 4 payment missed'))).toBe(true);
+    // buying is on hold, Pay in 4 too
+    const other = botListing();
+    useGame.setState((s) => {
+      s.wallet = 0.01;
+    });
+    const blocked = placeOrder([line(other)], ADDRESS, '4242', false);
+    expect(blocked.ok).toBe(false);
+    expect(blocked.error).toMatch(/overdue Pay in 4/);
+    expect(payLaterBlocker(50)).toMatch(/overdue/);
+    // money comes in (a sale): the overdue payment and its fee are taken first
+    useGame.setState((s) => {
+      s.wallet = 0;
+    });
+    const owedBefore = payLaterOverdue(simNow());
+    addLedger('sale', 500, 'test sale');
+    processPlans(simNow());
+    expect(payLaterOverdue(simNow())).toBe(0);
+    expect(wallet()).toBeCloseTo(round2(500 - owedBefore), 2);
+    expect(useGame.getState().ledger.some((e) => e.type === 'late_fee')).toBe(true);
+    // a late payment shrinks the limit
+    expect(payLaterLimit()).toBeLessThan(limit0);
+    useGame.setState((s) => {
+      s.wallet = keep;
+    });
+    payOff(plansNow()[0].id);
+    expect(plansNow()[0].status).toBe('paid');
+  });
+
+  it('returning the item cancels what you still owe before any money comes back', () => {
+    clearPlans();
+    const L = botListing((x) => x.price + x.shipping > 40 && x.price + x.shipping < payLaterAvailable());
+    const r = placeOrder([line(L)], ADDRESS, '4242', false, {}, undefined, [], true);
+    const p = useGame.getState().purchases.find((x) => x.orderId === r.orderId)!;
+    const paid = plansNow()[0].installments[0].amount;
+    const w0 = wallet();
+    refundPurchaseMoney(p.id, round2(p.price + p.shipping), 'Refund (test)', p.id);
+    expect(payLaterOwed()).toBe(0);
+    expect(plansNow()[0].status).toBe('paid');
+    // only what was actually paid comes back
+    expect(round2(wallet() - w0)).toBeCloseTo(paid, 2);
+  });
+
+  it('time away doesn’t count against you', () => {
+    clearPlans();
+    const L = botListing((x) => x.price + x.shipping > 30 && x.price + x.shipping < payLaterAvailable());
+    placeOrder([line(L)], ADDRESS, '4242', false, {}, undefined, [], true);
+    const due = plansNow()[0].installments[1].due;
+    shiftPlans(5 * 60 * MIN);
+    expect(plansNow()[0].installments[1].due).toBe(due + 5 * 60 * MIN);
+    payOff(plansNow()[0].id);
   });
 });

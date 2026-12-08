@@ -10,6 +10,7 @@ import { ME } from '../sim/auction';
 import { emptySellForm } from '../sell/sell';
 import { suggestPrice } from '../pricing/engine';
 import { feedbackComment } from '../bots/templates';
+import { GRADER, gradeFactor, gradeName, gradeTag, gradedTitle, scaleRange } from '../pricing/grades';
 import { botMessage } from '../sim/actions';
 
 /** What the player actually received (the hidden truth, revealed on unboxing). */
@@ -117,10 +118,21 @@ export function sellFormFromInventory(inv: InventoryItem): SellForm {
   f.title = fitTitle(inv.scam === 'bricks' || inv.scam === 'empty' || inv.scam === 'printout' ? inv.title : item.name);
   f.condition = inv.condition;
   f.specifics = getSpecifics(item).slice(0, 8);
-  const sp = suggestPrice(item, inv.condition, simNow());
+  const sp = scaleRange(suggestPrice(item, inv.condition, simNow()), gradeFactor(inv));
   f.price = String(Math.round(sp.mid));
   f.startPrice = String(Math.max(1, Math.round(sp.mid * 0.6)));
   f.description = inv.missing.length ? `Missing: ${inv.missing.join(', ')}.` : '';
+  // a graded item: the grade goes in the title, the item specifics and the description
+  const g = inv.grade?.authentic ? inv.grade : null;
+  if (g) {
+    f.title = gradedTitle(f.title, g.score);
+    const graded: [string, string][] = [
+      ['Graded', `${gradeTag(g.score)} (${gradeName(g.score)})`],
+      ['Certification number', g.cert],
+    ];
+    f.specifics = [...graded, ...f.specifics].slice(0, 10);
+    f.description = `Graded ${gradeTag(g.score)} (${gradeName(g.score)}) by ${GRADER.name}, certification #${g.cert}. Sealed in the grader’s case.${f.description ? ' ' + f.description : ''}`;
+  }
   return f;
 }
 

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Layers, Camera, CheckCircle2, AlertTriangle, Loader2, Boxes } from 'lucide-react';
 import { useGame, nextId, toast } from '../../store/game';
 import { CONDITION_SHORT } from '../../catalog';
-import { sellerFees, sellingLimits, TRP_DISCOUNT } from '../../economy/economy';
+import { sellerFees, sellingLimits, fvfDiscountFor } from '../../economy/economy';
 import { mySellerLevel, TRP_HANDLING } from '../../sim/market';
 import { bulkCandidates, bulkShipping, listInBulk, BULK_DEFAULTS, type BulkOptions, type BulkResult } from '../../sell/bulk';
 import { RELIST_TIMES, RELIST_DROPS } from '../../sell/sell';
@@ -205,7 +205,7 @@ export default function BulkSellPage() {
                 const price = priceOf(r.inv.id) || 0;
                 const ship = opts.freeShipping ? 0 : bulkShipping(r.item);
                 const label = postageCost(r.item, 1500);
-                const fees = sellerFees(price, ship, 0, trp ? TRP_DISCOUNT : 0);
+                const fees = sellerFees(price, ship, 0, fvfDiscountFor(trp));
                 const profit = fees.net - label - r.inv.costBasis;
                 return (
                   <li key={r.inv.id} className={cx('flex flex-wrap items-center gap-3 p-3 sm:flex-nowrap', !on && 'opacity-60')}>
