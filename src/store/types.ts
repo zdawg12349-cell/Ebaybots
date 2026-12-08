@@ -29,10 +29,12 @@ export interface Settings {
   /** add shipping insurance to every label by default */
   autoInsure?: boolean;
   /** "Buy 2+, save N%" on the player's own Buy It Now listings (0 = off) */
+  /** store-wide automatic answers to Best Offers, as a share of each listing's price (0 = off) */
+  offerRules?: { acceptPct: number; declinePct: number };
   orderDiscount?: number;
 }
 
-export type LedgerType = 'start' | 'purchase' | 'sale' | 'fee_fvf' | 'fee_promo' | 'refund_in' | 'refund_out' | 'label' | 'reward' | 'bonus' | 'insurance' | 'donation';
+export type LedgerType = 'start' | 'purchase' | 'sale' | 'fee_fvf' | 'fee_promo' | 'refund_in' | 'refund_out' | 'label' | 'reward' | 'bonus' | 'insurance' | 'donation' | 'coupon';
 
 export interface LedgerEntry {
   id: string;
@@ -73,7 +75,10 @@ export interface WatchEntry {
   addedAt: number;
   priceAtAdd: number;
   notifiedEnding?: boolean;
+  /** the seller's "offer to watchers" has been decided */
   notifiedDrop?: boolean;
+  /** the last price the player was told about (for price-drop alerts) */
+  lastPrice?: number;
 }
 
 export interface SearchFilters {
@@ -166,6 +171,8 @@ export interface Purchase {
   combined?: { with: number; saved: number };
   /** the seller's multi-buy discount on this item (price is already after it) */
   volume?: { rate: number; saved: number; with: number };
+  /** a coupon code from the listing's title */
+  coupon?: { code: string; saved: number };
   /** delivery chosen at checkout (standard = as listed) */
   delivery?: DeliveryKind;
   /** this item's share of a faster-shipping upgrade (already in `shipping`) */
@@ -233,8 +240,12 @@ export interface Order {
   combinedSaved?: number;
   /** what sellers' multi-buy discounts took off the items */
   volumeSaved?: number;
+  /** what coupon codes took off the items */
+  couponSaved?: number;
   /** faster-shipping upgrades (already in shipping) */
   speedFees?: number;
+  /** given to charity at checkout, on top of the total (final, even if the order is refunded) */
+  donation?: { charity: string; pct: number; amount: number };
   tax: number;
   total: number;
   botbucksUsed: number;
@@ -303,6 +314,8 @@ export interface Sale {
   transit?: 'lost' | 'damaged';
   /** sold with the buyer's order discount, together with another sale */
   volume?: { rate: number; with: string };
+  /** the buyer used the player's coupon: its code and what it took off */
+  coupon?: { code: string; off: number };
   /** share of the item price given to charity */
   donation?: { charity: string; pct: number; amount: number; reversed?: number };
 }
@@ -419,6 +432,29 @@ export interface Question {
   answer?: string;
   answeredAt?: number;
   threadId?: string;
+  /** how the asker took the player's answer, and what they did next */
+  reaction?: QuestionReaction;
+}
+
+export interface QuestionReaction {
+  kind: 'helpful' | 'ok' | 'vague' | 'rude' | 'confusing';
+  /** how the answer came across, for the seller */
+  why: string;
+  /** answered within 10 minutes of the question */
+  quick: boolean;
+  /** when the bot replies, and when it decides */
+  replyAt: number;
+  decideAt: number;
+  replied?: boolean;
+  reply?: string;
+  /** a price from the answer: the seller's own, or a yes to the bot's */
+  price?: number;
+  invitesOffer?: boolean;
+  firm?: boolean;
+  outcome?: 'bought' | 'offer' | 'watching' | 'bidding' | 'passed' | 'gone';
+  /** "drop it to $X and I'll buy it" (offers off), until when */
+  wantsAt?: number;
+  wantsUntil?: number;
 }
 
 export interface BotOffer {

@@ -358,6 +358,15 @@ function processWatchlist(now: number): void {
   for (const w of st.watchlist.slice(0, 200)) {
     const L = getListing(w.listingId);
     if (!L || isUserListing(L) || !isActive(L, now)) continue;
+    // the seller cut the price
+    const was = w.lastPrice ?? w.priceAtAdd;
+    if (L.format === 'bin' && L.price < was - 0.005) {
+      useGame.setState((g) => {
+        const x = g.watchlist.find((y) => y.listingId === w.listingId);
+        if (x) x.lastPrice = L.price;
+      });
+      notify('price_drop', `📉 Price drop: ${money(was)} → ${money(L.price)}`, `${L.title} (${Math.round((1 - L.price / was) * 100)}% less) on your watchlist`, `/itm/${L.id}`);
+    }
     if (!w.notifiedEnding && L.end - now < 2 * MIN && L.end - now > 0 && !bidding.has(L.id)) {
       useGame.setState((g) => {
         const x = g.watchlist.find((y) => y.listingId === w.listingId);

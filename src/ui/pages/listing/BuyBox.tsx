@@ -122,6 +122,11 @@ export function BuyBox({ L }: { L: Listing }) {
             </span>
           </div>
         )}
+        {L.drop && L.price === L.drop.price && (
+          <div className="mt-0.5 text-sm text-fg-2" data-testid="price-cut">
+            📉 Price cut from <s>{money(L.drop.from)}</s> <span className="font-semibold text-bb-green">(−{money(L.drop.from - L.price)})</span>
+          </div>
+        )}
         {L.acceptsOffers && !stock && <div className="text-sm text-fg-2">or Best Offer</div>}
         {stock && <DealStockBar stock={stock} />}
       </div>

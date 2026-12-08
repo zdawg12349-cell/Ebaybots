@@ -20,13 +20,14 @@ const TYPE_LABEL: Record<LedgerType, string> = {
   bonus: 'Bonus',
   insurance: 'Shipping insurance',
   donation: 'Charity donation',
+  coupon: 'Coupon',
 };
 
 const GROUPS: { id: string; label: string; types: LedgerType[] | null }[] = [
   { id: 'all', label: 'All', types: null },
   { id: 'in', label: 'Money in', types: ['sale', 'refund_in', 'reward', 'bonus', 'start'] },
   { id: 'out', label: 'Purchases', types: ['purchase'] },
-  { id: 'fees', label: 'Fees & labels', types: ['fee_fvf', 'fee_promo', 'label', 'insurance'] },
+  { id: 'fees', label: 'Fees & labels', types: ['fee_fvf', 'fee_promo', 'label', 'insurance', 'coupon'] },
   { id: 'refunds', label: 'Refunds', types: ['refund_in', 'refund_out'] },
   { id: 'charity', label: 'Charity', types: ['donation'] },
 ];

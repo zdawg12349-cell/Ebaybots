@@ -7,7 +7,7 @@ import { conditionGroup } from '../pricing/history';
 import { dealPull, isSaleEvent, DEAL_ECHO } from '../pricing/deals';
 import { valueListing, willingnessToPay, type Valuation } from '../pricing/engine';
 import { useGame, simNow, addLedger, notify, money, gameSalt } from '../store/game';
-import type { Sale, BotOffer, Place } from '../store/types';
+import type { Sale, BotOffer, Place, Question, QuestionReaction } from '../store/types';
 import type { Listing, UserListing } from '../sim/types';
 import { replay, ME, looksFor } from '../sim/auction';
 import { promoReach, expirePromotions } from '../sell/promote';
@@ -15,11 +15,15 @@ import { stepAuction, newSimState, type SimEnv, type SimState } from '../sim/auc
 import { world, mySellerView, getListing, isUserListing, isTopRatedPlus } from '../sim/market';
 import { sellerFees, TRP_DISCOUNT } from '../economy/economy';
 import { recordSales } from '../store/live';
-import { botQuestion, botOfferMessage, offerResponseText, feedbackComment, botReplyToAnswer } from './templates';
+import { botQuestion, botOfferMessage, offerResponseText, feedbackComment } from './templates';
+import { ANSWER_MOOD, answerClaims, answerReply, followUpText, type FollowUp } from './answers';
 import { botMessage } from '../sim/actions';
 import { shipSale, buyerPaidMessage, autoRelist } from '../sell/sell';
 import { openSellerCase, openTransitDamageCase, creditFeeForRefund } from '../returns/cases';
 import { charityBoost, charityById, charitySplit, reverseDonation } from '../sell/charity';
+import { offerThresholds } from '../sell/offerRules';
+import { couponAtSale, settleCouponAfterSale, settleEndedCoupons } from '../sell/coupons';
+import { buyerPrice, couponVisible } from '../pricing/coupons';
 import { LOST_AFTER } from '../shipping/tracker';
 import { SLOT_COUNT } from '../sim/world';
 
@@ -122,6 +126,22 @@ export function valuationFor(L: UserListing, now: number): Valuation {
     v.factors.push({ label: 'Charity listing', mult: round2(1 + boost) });
     v.value = round2(v.value * (1 + boost));
   }
+  // shoppers read the public Q&A: clear answers reassure them, rude or contradictory ones put them off
+  const qa = useGame.getState().questions.filter((q) => q.listingId === L.id && q.reaction && (q.answeredAt ?? Infinity) <= now);
+  if (qa.length) {
+    const good = qa.reduce((a, q) => a + (q.reaction!.kind === 'helpful' ? 0.015 : q.reaction!.kind === 'ok' ? 0.0075 : 0), 0);
+    const bad = qa.reduce((a, q) => a + (q.reaction!.kind === 'rude' ? 0.06 : q.reaction!.kind === 'confusing' ? 0.03 : 0), 0);
+    if (good > 0) {
+      const m = 1 + Math.min(0.03, good);
+      v.factors.push({ label: 'Helpful answers to buyer questions', mult: round2(m) });
+      v.value = round2(v.value * m);
+    }
+    if (bad > 0) {
+      const m = Math.max(0.85, 1 - bad);
+      v.factors.push({ label: 'Rude or contradictory answers in the Q&A', mult: round2(m) });
+      v.value = round2(v.value * m);
+    }
+  }
   const pull = dealPullFor(L.itemId, L.condition, now);
   if (pull !== null) {
     // the same item is on Daily Deals: what shoppers would pay for it all-in, less this listing's shipping
@@ -152,6 +172,9 @@ export function createSale(listingId: string, buyerId: string, price: number, vi
   const L = st.listings.find((l) => l.id === listingId);
   if (!L || L.status !== 'active') return null;
   const buyer = getBot(buyerId)!;
+  // a coupon in the title: a Buy It Now buyer pays the lower price (the coupon money covers it)
+  const atSale = couponAtSale(L, price, via);
+  price = atSale.price;
   const fees = sellerFees(price, L.shipping, 0, isTopRatedPlus(L) ? TRP_DISCOUNT : 0);
   // a charity listing gives its share of the price away, and the fee is credited on that part
   const charity = L.charity && L.charity.pct > 0 && charityById(L.charity.id) ? L.charity : null;
@@ -194,6 +217,7 @@ export function createSale(listingId: string, buyerId: string, price: number, vi
     via,
     promoted: L.promoted,
     ...(volume ? { volume } : {}),
+    ...(atSale.used ? { coupon: atSale.used } : {}),
     ...(charity && split ? { donation: { charity: charity.id, pct: charity.pct, amount: split.donation } } : {}),
   };
   useGame.setState((s) => {
@@ -213,6 +237,7 @@ export function createSale(listingId: string, buyerId: string, price: number, vi
   addLedger('sale', round2(price + L.shipping), `Sold: ${L.title} → ${buyer.handle}`, saleId);
   addLedger('fee_fvf', -fees.fvf, `Final value fee (13%${split ? ', credited on the donated part' : ''}) · ${L.title}`, saleId);
   if (charity && split && split.donation > 0) addLedger('donation', -split.donation, `Donation to ${charityById(charity.id)!.name} (${Math.round(charity.pct * 100)}%) · ${L.title}`, saleId);
+  settleCouponAfterSale(L.id, atSale.used, buyer.handle);
   recordSales([{ itemId: L.itemId, ev: { t, price: sale.price, cond: L.condition, src: 'me' } }]);
   notify('sold', `💰 You sold it! ${money(price)}`, `${L.title} sold to ${buyer.handle}. Ship it within ${L.handlingMin + 6} minutes.`, `/sale/${saleId}`);
   if (useGame.getState().settings.autoShip) shipSale(saleId);
@@ -247,6 +272,8 @@ export function processMyListings(now: number): void {
       if (now >= L.end) endMyListing(L.id, L.end);
     }
   }
+  answersOnClosedListings(now);
+  settleEndedCoupons();
 }
 
 function endMyListing(id: string, t: number): void {
@@ -389,8 +416,8 @@ function advanceListing(L: UserListing, from: number, to: number): void {
   const promo = promoReach(L, from);
   const appeal = appealOf(L, v, from);
   const fresh = from - L.start < 10 * MIN ? 1.4 : 1;
-  // charity listings get a little extra attention
-  const giving = L.charity && L.charity.pct > 0 ? 1.15 : 1;
+  // charity listings get a little extra attention, and so does a coupon in the title
+  const giving = (L.charity && L.charity.pct > 0 ? 1.15 : 1) * (couponVisible(L) ? 1.12 : 1);
 
   // views & watchers
   const { views: newViews, watchers: watchAdds } = lookers(L, appeal, promo * fresh * giving, dtMin, r);
@@ -419,25 +446,179 @@ function advanceListing(L: UserListing, from: number, to: number): void {
       notify('question', `Question from ${b.handle}`, `“${text}” — ${L.title}`, '/sh/questions');
     }
   }
-  // answered questions nudge the asker toward buying
+  // bots who asked a question reply to the answer, then decide
+  if (followUpAnswers(L, v, from, to)) return;
+
+  if (L.format === 'bin') advanceBin(L, v, from, to, appeal, promo * (couponVisible(L) ? 1.12 : 1), r);
+  else advanceAuction(L, v, from, to, promo);
+}
+
+/* ───────────────────────── answers to buyer questions ───────────────────────── */
+
+/**
+ * How the player's answer left the bot who asked: a multiplier on what it would pay for this
+ * listing (1 if it never asked, or hasn't read the answer yet; 0 if the answer was rude).
+ */
+export function askerMood(listingId: string, botId: string): number {
+  const q = useGame.getState().questions.find((x) => x.listingId === listingId && x.botId === botId && x.reaction?.replied);
+  if (!q) return 1;
+  const re = q.reaction!;
+  return ANSWER_MOOD[re.kind] * (re.quick && re.kind !== 'rude' ? 1.02 : 1);
+}
+
+function setReaction(qid: string, patch: Partial<QuestionReaction>, threadId?: string): void {
+  useGame.setState((s) => {
+    const x = s.questions.find((y) => y.id === qid);
+    if (!x?.reaction) return;
+    Object.assign(x.reaction, patch);
+    if (threadId) x.threadId = threadId;
+  });
+}
+
+/** The bot tells the player what it decided (in the listing's message thread). */
+function sayFollowUp(q: Question, L: UserListing, what: FollowUp, outcome: QuestionReaction['outcome'], amount?: number, extra: Partial<QuestionReaction> = {}): void {
+  const b = getBot(q.botId)!;
+  const text = followUpText(b, what, hashStr(q.id), amount !== undefined ? money(amount) : undefined);
+  const threadId = botMessage(b.id, text, L.id, `Re: ${L.title}`, { notify: false });
+  setReaction(q.id, { outcome, ...extra }, threadId);
+  // a sale or an offer brings its own notification
+  if (outcome !== 'bought' && outcome !== 'offer') notify('question', `${b.handle}: ${text.length > 80 ? text.slice(0, 78) + '…' : text}`, L.title, `/my/messages/${threadId}`, { toast: false });
+}
+
+/** Make an offer and say so; 'sold' if the player's auto-accept took it, 'none' if it didn't go through. */
+function offerAfterAnswer(q: Question, L: UserListing, b: Bot, wtp: number, t: number, r: Rng, fixed?: number): 'sold' | 'offer' | 'none' {
+  const sold = botOffer(L, b, wtp, t, r, fixed !== undefined ? { amount: fixed, message: 'Like you said in your answer.' } : undefined);
+  const made = useGame.getState().botOffers.find((o) => o.listingId === L.id && o.botId === b.id && o.createdAt === t && o.status === 'pending');
+  if (sold) {
+    sayFollowUp(q, L, 'offer', 'bought', fixed);
+    return 'sold';
+  }
+  if (made) {
+    sayFollowUp(q, L, 'offer', 'offer', made.amount);
+    return 'offer';
+  }
+  return 'none';
+}
+
+/**
+ * Bots who asked about this listing: once the player answers they reply ("looking into it"),
+ * then decide. True if the listing sold.
+ */
+function followUpAnswers(L: UserListing, v: Valuation, from: number, to: number): boolean {
+  const qs = useGame.getState().questions.filter((q) => q.listingId === L.id && q.reaction);
   for (const q of qs) {
-    if (!q.answeredAt || q.threadId === 'followed' || q.answeredAt > to) continue;
-    useGame.setState((s) => {
-      const x = s.questions.find((y) => y.id === q.id);
-      if (x) x.threadId = 'followed';
-    });
-    const b = getBot(q.botId)!;
-    const rr = new Rng(hashInts(WORLD_SEED, hashStr(q.id), gameSalt(), 0xf0));
-    botMessage(b.id, botReplyToAnswer(b, hashStr(q.id)), undefined, `Re: ${L.title}`, { notify: false });
-    const wtp = willingnessToPay(b, v, rr, true) * 1.05;
-    if (L.format === 'bin' && wtp >= L.price && rr.chance(0.55)) {
-      createSale(L.id, b.id, L.price, 'bin', to);
-      return;
+    const re = q.reaction!;
+    const b = getBot(q.botId);
+    if (!b) continue;
+    if (!re.replied) {
+      if (re.replyAt > to) continue;
+      const text = answerReply(b, re.kind, hashStr(q.id), L.format === 'auction');
+      const threadId = botMessage(b.id, text, L.id, `Re: ${L.title}`, { notify: false });
+      const done = re.kind === 'rude' || re.kind === 'confusing';
+      setReaction(q.id, { replied: true, reply: text, ...(done ? { outcome: 'passed' as const } : {}) }, threadId);
+      notify('question', `💬 ${b.handle} replied to your answer`, text.length > 90 ? text.slice(0, 88) + '…' : text, `/my/messages/${threadId}`);
+      if (done) {
+        // put off for good: they stop watching
+        useGame.setState((s) => {
+          const x = s.listings.find((l) => l.id === L.id)!;
+          x.watcherIds = x.watcherIds.filter((id) => id !== b.id);
+          x.watchers = x.watcherIds.length;
+          if (x.pendingBuyers) x.pendingBuyers = x.pendingBuyers.filter((p) => p.id !== b.id);
+        });
+      }
+      continue;
+    }
+    if (!re.outcome && re.decideAt <= to) {
+      if (decideAfterAnswer(L, v, q, b, Math.max(from, re.decideAt))) return true;
+      continue;
+    }
+    // "drop it to $X and I'll buy it": the player did
+    if (re.outcome === 'watching' && re.wantsAt !== undefined && (re.wantsUntil ?? 0) >= from && L.format === 'bin' && buyerPrice(L) <= re.wantsAt) {
+      sayFollowUp(q, L, 'bought', 'bought', undefined, { wantsAt: undefined });
+      createSale(L.id, b.id, L.price, 'bin', from);
+      return true;
     }
   }
+  return false;
+}
 
-  if (L.format === 'bin') advanceBin(L, v, from, to, appeal, promo, r);
-  else advanceAuction(L, v, from, to, promo);
+/** What the asker does a few minutes after reading the answer. True if the listing sold. */
+function decideAfterAnswer(L: UserListing, v: Valuation, q: Question, b: Bot, t: number): boolean {
+  const re = q.reaction!;
+  const r = new Rng(hashInts(WORLD_SEED, hashStr(q.id), gameSalt(), 0xf1));
+  const wtp = willingnessToPay(b, v, r, true) * askerMood(L.id, b.id);
+  const watch = () =>
+    useGame.setState((s) => {
+      const x = s.listings.find((l) => l.id === L.id)!;
+      if (!x.watcherIds.includes(b.id)) x.watcherIds.push(b.id);
+      x.watchers = x.watcherIds.length;
+    });
+
+  if (L.format === 'auction') {
+    // they come to the auction as a bidder (if the price is still within reach when they look)
+    if (re.kind !== 'vague' || r.chance(0.35)) {
+      useGame.setState((s) => {
+        const x = s.listings.find((l) => l.id === L.id)!;
+        x.pendingBuyers = [...(x.pendingBuyers ?? []).filter((p) => p.id !== b.id), { id: b.id, at: t }];
+      });
+      watch();
+      sayFollowUp(q, L, 'bidding', 'bidding');
+    } else sayFollowUp(q, L, 'passed', 'passed');
+    return false;
+  }
+
+  // a price named in the answer: the seller's own, or a yes to the bot's lowball
+  if (re.price !== undefined && re.price < L.price) {
+    if (wtp < re.price + L.shipping * 0.5) {
+      sayFollowUp(q, L, 'price_high', 'passed');
+      return false;
+    }
+    if (L.acceptsOffers) {
+      const res = offerAfterAnswer(q, L, b, wtp, t, r, re.price);
+      if (res !== 'none') return res === 'sold';
+    } else {
+      watch();
+      sayFollowUp(q, L, 'wants_price', 'watching', re.price, { wantsAt: re.price, wantsUntil: t + 60 * MIN });
+      return false;
+    }
+  }
+  if (re.invitesOffer && L.acceptsOffers && wtp >= L.price * 0.6) {
+    const res = offerAfterAnswer(q, L, b, wtp, t, r);
+    if (res !== 'none') return res === 'sold';
+  }
+  const buyP = re.kind === 'helpful' ? 0.8 : re.kind === 'ok' ? 0.6 : 0.3;
+  if (wtp >= buyerPrice(L) + L.shipping * 0.5 && r.chance(buyP)) {
+    sayFollowUp(q, L, 'bought', 'bought');
+    createSale(L.id, b.id, L.price, 'bin', t);
+    return true;
+  }
+  if (L.acceptsOffers && !re.firm && wtp >= L.price * 0.65 && r.chance(0.5)) {
+    const res = offerAfterAnswer(q, L, b, wtp, t, r);
+    if (res !== 'none') return res === 'sold';
+  }
+  if (re.kind !== 'vague' && r.chance(0.55)) {
+    watch();
+    sayFollowUp(q, L, 'watching', 'watching');
+  } else sayFollowUp(q, L, 'passed', 'passed');
+  return false;
+}
+
+/** Answers on listings that sold or ended before the bot got round to them. */
+function answersOnClosedListings(now: number): void {
+  const st = useGame.getState();
+  for (const q of st.questions) {
+    const re = q.reaction;
+    if (!re || re.outcome) continue;
+    const L = st.listings.find((l) => l.id === q.listingId);
+    if (L && L.status === 'active') continue;
+    const b = getBot(q.botId);
+    if (!b) continue;
+    if (!re.replied && re.replyAt <= now) {
+      const text = followUpText(b, 'gone', hashStr(q.id));
+      const threadId = botMessage(b.id, text, q.listingId, `Re: ${L?.title ?? 'your listing'}`, { notify: false });
+      setReaction(q.id, { replied: true, reply: text, outcome: 'gone' }, threadId);
+    } else if (re.replied && re.decideAt <= now) setReaction(q.id, { outcome: 'gone' });
+  }
 }
 
 function advanceBin(L: UserListing, v: Valuation, from: number, to: number, appeal: number, promo: number, r: Rng): void {
@@ -480,8 +661,8 @@ function advanceBin(L: UserListing, v: Valuation, from: number, to: number, appe
       if (!b) continue;
       const rr = new Rng(hashInts(WORLD_SEED, b.idx, hashStr(L.id), gameSalt(), 0xbac));
       // they liked it enough to watch it, so they lean a little keener than a passer-by
-      const wtp = willingnessToPay(b, v, rr, true) * rr.float(1, 1.06);
-      if (wtp >= L.price + L.shipping * 0.5 && rr.chance(0.8)) {
+      const wtp = willingnessToPay(b, v, rr, true) * rr.float(1, 1.06) * askerMood(L.id, b.id);
+      if (wtp >= buyerPrice(L) + L.shipping * 0.5 && rr.chance(0.8)) {
         createSale(L.id, b.id, L.price, 'bin', Math.max(from, p.at));
         return;
       }
@@ -498,8 +679,8 @@ function advanceBin(L: UserListing, v: Valuation, from: number, to: number, appe
   if (tBuy <= to && tBuy <= tOffer) {
     for (let k = 0; k < 4; k++) {
       const b = pool[Math.floor(r.next() * pool.length)];
-      const wtp = willingnessToPay(b, v, r, b.interests.includes(item.topId));
-      if (wtp >= L.price + L.shipping * 0.5) {
+      const wtp = willingnessToPay(b, v, r, b.interests.includes(item.topId)) * askerMood(L.id, b.id);
+      if (wtp >= buyerPrice(L) + L.shipping * 0.5) {
         if (!multiBuy(L, b, tBuy, r)) createSale(L.id, b.id, L.price, 'bin', tBuy);
         return;
       }
@@ -507,7 +688,8 @@ function advanceBin(L: UserListing, v: Valuation, from: number, to: number, appe
   }
   if (tOffer <= to) {
     const b = pool[Math.floor(r.next() * pool.length)];
-    botOffer(L, b, willingnessToPay(b, v, r, b.interests.includes(item.topId)), tOffer, r);
+    const mood = askerMood(L.id, b.id);
+    if (mood > 0) botOffer(L, b, willingnessToPay(b, v, r, b.interests.includes(item.topId)) * mood, tOffer, r);
   }
 }
 
@@ -540,7 +722,7 @@ export function multiBuy(L: UserListing, b: Bot, t: number, r: Rng): boolean {
 }
 
 /** A bot makes an offer on the player's fixed-price listing. True if it ended in a sale. */
-function botOffer(L: UserListing, b: Bot, wtp: number, t: number, r: Rng): boolean {
+function botOffer(L: UserListing, b: Bot, wtp: number, t: number, r: Rng, fixed?: { amount: number; message: string }): boolean {
   const st = useGame.getState();
   const active = st.botOffers.filter((o) => o.listingId === L.id && (o.status === 'pending' || o.status === 'countered'));
   if (active.length >= 3 || active.some((o) => o.botId === b.id)) return false;
@@ -557,12 +739,15 @@ function botOffer(L: UserListing, b: Bot, wtp: number, t: number, r: Rng): boole
   let amount = round2(Math.min(L.price * pct, wtp));
   amount = Math.max(1, Math.floor(amount));
   if (amount >= L.price) amount = Math.floor(L.price * 0.95);
+  // a price the seller named in a public answer
+  if (fixed) amount = round2(Math.min(fixed.amount, L.price));
   if (amount < L.price * 0.3) return false;
-  if (L.autoDecline && amount < L.autoDecline) {
-    notify('offer', `Offer auto-declined: ${money(amount)}`, `${b.handle} on ${L.title} (below your ${money(L.autoDecline)} minimum).`, '/sh/offers', { toast: false });
+  const rules = offerThresholds(L);
+  if (rules.decline && amount < rules.decline) {
+    notify('offer', `Offer auto-declined: ${money(amount)}`, `${b.handle} on ${L.title} (below your ${money(rules.decline)} minimum).`, '/sh/offers', { toast: false });
     return false;
   }
-  if (L.autoAccept && amount >= L.autoAccept) {
+  if (rules.accept && amount >= rules.accept) {
     notify('offer', `Offer auto-accepted: ${money(amount)}`, `${b.handle} on ${L.title}.`, '/sh/orders', { toast: false });
     createSale(L.id, b.id, amount, 'offer', t);
     return true;
@@ -576,7 +761,7 @@ function botOffer(L: UserListing, b: Bot, wtp: number, t: number, r: Rng): boole
     createdAt: t,
     expiresAt: t + 30 * MIN,
     round: 1,
-    message: botOfferMessage(b, hashStr(L.id) + b.idx),
+    message: fixed?.message ?? botOfferMessage(b, hashStr(L.id) + b.idx),
     wtp: Math.max(amount, round2(wtp)),
   };
   useGame.setState((s) => {
@@ -606,7 +791,7 @@ export function userAuctionEnv(L: UserListing, v: Valuation, promo: number): Sim
     demand: item.demand,
     pool: buyersFor(topId),
     lookup: getBot,
-    valuation: (b, r) => willingnessToPay(b, v, r, b.interests.includes(topId)) - L.shipping * 0.5,
+    valuation: (b, r) => willingnessToPay(b, v, r, b.interests.includes(topId)) * askerMood(L.id, b.id) - L.shipping * 0.5,
   };
 }
 
@@ -721,16 +906,31 @@ export function saleProblem(sale: Sale): { kind: 'scam' | 'broken' | 'condition'
   const L = useGame.getState().listings.find((l) => l.id === sale.listingId);
   if (!L) return { kind: null, gap: 0 };
   const text = `${L.title} ${L.description}`;
+  // public answers to buyer questions are part of the listing: they can disclose a problem, or promise too much
+  const answers = useGame
+    .getState()
+    .questions.filter((q) => q.listingId === L.id && q.answer && (q.answeredAt ?? Infinity) <= sale.soldAt)
+    .map((q) => q.answer!)
+    .join(' \n ');
+  const said = answerClaims(answers);
+  const told = `${text} ${answers}`;
   const gap = CONDITION_RANK[sale.claimedCondition] - CONDITION_RANK[L.truth.condition];
-  if (L.truth.scam && L.truth.scam !== 'downgrade' && !(L.truth.scam === 'knockoff' && /replica|knock ?off|fake|inspired/i.test(text))) return { kind: 'scam', gap };
-  if (L.truth.broken && sale.claimedCondition !== 'PARTS' && !/(not working|for parts|broken|doesn'?t work|as[- ]is)/i.test(text)) return { kind: 'broken', gap };
+  if (L.truth.scam === 'knockoff' && said.includes('authentic')) return { kind: 'scam', gap };
+  if (L.truth.scam && L.truth.scam !== 'downgrade' && !(L.truth.scam === 'knockoff' && /replica|knock ?off|fake|inspired/i.test(told))) return { kind: 'scam', gap };
+  if (L.truth.broken && said.includes('working')) return { kind: 'broken', gap };
+  if (L.truth.broken && sale.claimedCondition !== 'PARTS' && !/(not working|for parts|broken|doesn'?t work|as[- ]is)/i.test(told)) return { kind: 'broken', gap };
   if (gap >= 1) return { kind: 'condition', gap };
+  const truthRank = CONDITION_RANK[L.truth.condition];
+  if (said.includes('sealed') && L.truth.condition !== 'NEW_IN_BOX') return { kind: 'condition', gap: 1 };
+  if (said.includes('new') && truthRank < CONDITION_RANK.NEW_OTHER) return { kind: 'condition', gap: 1 };
+  if (said.includes('flawless') && truthRank < CONDITION_RANK.LIKE_NEW) return { kind: 'condition', gap: 1 };
+  if (said.includes('complete') && L.truth.missing.length) return { kind: 'missing', gap };
   // claims in the text the item can't back up count as "not as described" too
   const truth = L.truth.condition;
   if (/\b(sealed|unopened|factory[- ]sealed)\b/i.test(text) && truth !== 'NEW_IN_BOX') return { kind: 'condition', gap: Math.max(1, gap) };
   if (/\b(brand[- ]new|never used|unused)\b/i.test(text) && CONDITION_RANK[truth] < CONDITION_RANK.NEW_OTHER) return { kind: 'condition', gap: Math.max(1, gap) };
   if (/\bmint\b/i.test(text) && CONDITION_RANK[truth] < CONDITION_RANK.LIKE_NEW) return { kind: 'condition', gap: Math.max(1, gap) };
-  if (L.truth.missing.length && !L.truth.missing.some((m) => text.toLowerCase().includes(m.toLowerCase().split(' ').pop()!)) && !PART_WORDS.test(text)) return { kind: 'missing', gap };
+  if (L.truth.missing.length && !L.truth.missing.some((m) => told.toLowerCase().includes(m.toLowerCase().split(' ').pop()!)) && !PART_WORDS.test(told)) return { kind: 'missing', gap };
   return { kind: null, gap };
 }
 

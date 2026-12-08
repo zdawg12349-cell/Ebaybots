@@ -16,6 +16,8 @@ import { Rng, hashInts, hashStr, WORLD_SEED } from '../lib/rng';
 import { feedbackComment } from '../bots/templates';
 import { createSale } from '../bots/brain';
 import { CHARITY_PCTS, charityById } from './charity';
+import { judgeAnswer, type AnswerJudgement } from '../bots/answers';
+import { settleEndedCoupons } from './coupons';
 
 export const AUCTION_DURATIONS = [3, 5, 10, 15, 30, 60, 180, 1440]; // sim-minutes
 export const BIN_DURATION_DAYS = 30;
@@ -352,6 +354,7 @@ export function endListing(id: string): { ok: boolean; error?: string } {
       if (inv) inv.listingId = undefined;
     }
   });
+  settleEndedCoupons();
   toast('Listing ended', L.title);
   return { ok: true };
 }
@@ -391,15 +394,39 @@ export function sendOfferToWatchers(id: string, price: number): { ok: boolean; e
 
 /* ───────────────────────── questions & offers from bots ───────────────────────── */
 
-export function answerQuestion(qid: string, text: string): void {
+/**
+ * Post a public answer to a bot's question. The bot reads it (how it comes across is decided
+ * now, from what it says), replies within a minute ("looking into it"), then decides a few
+ * minutes later: buy, make an offer, watch, bid, or pass.
+ */
+export function answerQuestion(qid: string, text: string): AnswerJudgement | null {
   const now = simNow();
-  const q = useGame.getState().questions.find((x) => x.id === qid);
-  if (!q || !text.trim()) return;
+  const st = useGame.getState();
+  const q = st.questions.find((x) => x.id === qid);
+  const answer = text.trim().slice(0, 600);
+  if (!q || !answer || q.answer) return null;
+  const L = st.listings.find((l) => l.id === q.listingId);
+  const j = L ? judgeAnswer(q.text, answer, L) : null;
+  const r = new Rng(hashInts(WORLD_SEED, hashStr(q.id), gameSalt(), 0x5a1));
+  const replyAt = now + r.float(15, 50) * 1000;
+  const decideAt = replyAt + r.float(1, 4) * MIN;
   useGame.setState((s) => {
     const x = s.questions.find((y) => y.id === qid)!;
-    x.answer = text.trim().slice(0, 600);
+    x.answer = answer;
     x.answeredAt = now;
+    if (j)
+      x.reaction = {
+        kind: j.kind,
+        why: j.why,
+        quick: now - q.t <= 10 * MIN,
+        replyAt,
+        decideAt,
+        ...(j.price !== undefined ? { price: j.price } : {}),
+        ...(j.invitesOffer ? { invitesOffer: true } : {}),
+        ...(j.firm ? { firm: true } : {}),
+      };
   });
+  return j;
 }
 
 export function acceptBotOffer(id: string): { ok: boolean; error?: string } {

@@ -26,6 +26,17 @@ export interface Truth {
   broken: boolean;
 }
 
+export interface ListingCoupon {
+  code: string;
+  /** dollars off the Buy It Now price */
+  off: number;
+  /** the player's coupons: what they paid up front (it funds the buyer's discount) */
+  paid?: number;
+  createdAt?: number;
+  /** a buyer used it (or it was settled when the listing ended) */
+  used?: boolean;
+}
+
 export interface Listing {
   id: string;
   kind: 'bot' | 'user';
@@ -67,6 +78,10 @@ export interface Listing {
   soldPrice: number;
   /** seller's private minimum for offers */
   floor: number;
+  /** a price cut the seller makes partway through if it hasn't sold: when, to what, from what */
+  drop?: { at: number; price: number; from: number };
+  /** a coupon code for this listing (see pricing/coupons.ts) */
+  coupon?: ListingCoupon;
   descSeed: number;
   /** auctions only: deterministic bidder seed */
   bidSeed: number;

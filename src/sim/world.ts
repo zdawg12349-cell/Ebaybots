@@ -1,3 +1,4 @@
+import { couponText, fitCouponText } from '../pricing/coupons';
 import { hashInts, rand01, Rng, WORLD_SEED, clamp } from '../lib/rng';
 import { getCatalog, getItem, findOtherModel } from '../catalog';
 import type { Condition, ItemType } from '../catalog/types';
@@ -363,6 +364,35 @@ export function makeListing(slot: number, gen: number): Listing {
     }
   }
 
+  // ── A price cut: some sellers lower a fixed-price listing that hasn't sold partway through its
+  // run (watchers get a "price drop" alert). Never below about 90% of the going rate all-in, so
+  // it's a better price, not something to flip. Its own hash, like the sale above.
+  let drop: Listing['drop'];
+  if (format === 'bin' && wasPrice === 0 && !isScam && price >= 8 && rand01(WORLD_SEED, slot, gen, 0xd70a) < DROP_P[p]) {
+    const at = Math.floor(start + (end - start) * (0.25 + rand01(WORLD_SEED, slot, gen, 0xd70b) * 0.45));
+    const want = price * (1 - (0.06 + rand01(WORLD_SEED, slot, gen, 0xd70c) * 0.14)); // 6–20% off
+    const lowest = Math.max(price * floorF, fair * 0.9 - shipping);
+    const cut = want < 100 ? Math.floor(want) + 0.99 : Math.round(want / 5) * 5 - 0.01;
+    if (cut >= lowest && cut < price * 0.97 && (soldAt === null || soldAt > at)) {
+      drop = { at, price: round2(cut), from: price };
+      if (soldAt !== null) soldPrice = Math.min(soldPrice, round2(cut));
+    }
+  }
+
+  // ── A coupon code in the title: some sellers offer a few dollars off a fixed-price listing.
+  // Never on a sale or a price cut, and never taking it under ~90% of the going rate all-in.
+  // Its own hash; the title is built first so the listing's random stream is unchanged.
+  let title = buildTitle(item, condition, p, disclosed, free, r);
+  let coupon: Listing['coupon'];
+  if (format === 'bin' && wasPrice === 0 && !drop && !isScam && price >= 15 && rand01(WORLD_SEED, slot, gen, 0xc0a1) < (COUPON_P[p] ?? 0)) {
+    const off = Math.max(1, Math.min(50, Math.round(price * (0.05 + rand01(WORLD_SEED, slot, gen, 0xc0a2) * 0.05))));
+    if (price - off >= fair * 0.9 - shipping) {
+      const code = `${COUPON_WORDS[Math.floor(rand01(WORLD_SEED, slot, gen, 0xc0a3) * COUPON_WORDS.length)]}${off}`;
+      coupon = { code, off };
+      title = fitCouponText(title, couponText(code, off, 'code')).title;
+    }
+  }
+
   return {
     id: `${slot}-${gen}`,
     kind: 'bot',
@@ -370,7 +400,7 @@ export function makeListing(slot: number, gen: number): Listing {
     gen,
     itemId: item.id,
     sellerId: seller.id,
-    title: buildTitle(item, condition, p, disclosed, free, r),
+    title,
     disclosed,
     condition,
     format,
@@ -399,7 +429,22 @@ export function makeListing(slot: number, gen: number): Listing {
     descSeed: r.int(0, 2 ** 30),
     bidSeed: r.int(0, 2 ** 30),
     vague,
+    ...(drop ? { drop } : {}),
+    ...(coupon ? { coupon } : {}),
   };
+}
+
+const COUPON_P: Record<string, number> = { flipper: 0.12, impatient: 0.1, bargain: 0.08, honest: 0.06, sketchy: 0.05, lowballer: 0.05, premium: 0.04, collector: 0.04, scammer: 0 };
+const COUPON_WORDS = ['SAVE', 'DEAL', 'GRAB', 'SNAG', 'TAKE', 'HELLO', 'THANKS', 'HAPPY'];
+
+/** How likely each kind of seller is to cut the price of a listing that hasn't sold. */
+const DROP_P: Record<string, number> = { impatient: 0.3, flipper: 0.22, bargain: 0.15, honest: 0.12, sketchy: 0.12, lowballer: 0.1, collector: 0.06, premium: 0.05, scammer: 0 };
+
+/** Apply a listing's scheduled price cut once its time has come. True if the price changed now. */
+function applyDrop(L: Listing, now: number): boolean {
+  if (!L.drop || L.price === L.drop.price || now < L.drop.at) return false;
+  L.price = L.drop.price;
+  return true;
 }
 
 /** The live world of bot listings. Rolls slots forward as the sim clock advances. */
@@ -411,14 +456,18 @@ export class World {
   removed = new Set<string>();
 
   init(now: number): void {
-    for (let s = 0; s < SLOT_COUNT; s++) this.current[s] = makeListing(s, genAt(s, now));
+    for (let s = 0; s < SLOT_COUNT; s++) {
+      this.current[s] = makeListing(s, genAt(s, now));
+      applyDrop(this.current[s], now);
+    }
     this.lastTick = now;
   }
 
   /** Advance to `now`. Returns listings that ended (sold or expired) and newly started ones. */
-  tick(now: number): { ended: Listing[]; started: Listing[] } {
+  tick(now: number): { ended: Listing[]; started: Listing[]; dropped: Listing[] } {
     const ended: Listing[] = [];
     const started: Listing[] = [];
+    const dropped: Listing[] = [];
     const last = this.lastTick;
     for (let s = 0; s < SLOT_COUNT; s++) {
       let L = this.current[s];
@@ -430,11 +479,12 @@ export class World {
         // if we skipped multiple generations (app was closed), just jump to the current one
         L = makeListing(s, g);
         this.current[s] = L;
+        applyDrop(L, now);
         started.push(L);
-      }
+      } else if (L.drop && this.isActive(L, now) && applyDrop(L, now)) dropped.push(L);
     }
     this.lastTick = now;
-    return { ended, started };
+    return { ended, started, dropped };
   }
 
   get(id: string): Listing | null {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Lock, CreditCard, MapPin, ShieldCheck, AlertTriangle, Wand2, Coins, Package, Info, BadgeCheck } from 'lucide-react';
+import { Lock, CreditCard, MapPin, ShieldCheck, AlertTriangle, Wand2, Coins, Package, Info, BadgeCheck, HandHeart, Ticket, X } from 'lucide-react';
 import {
   SIM_BANNER,
   TEST_CARD,
@@ -25,6 +25,8 @@ import {
 import { cartRows } from '../../sim/actions';
 import { priceOrder, type DeliveryChoices } from '../../checkout/pricing';
 import { DeliveryPicker } from '../components/DeliveryPicker';
+import { CHARITIES, CHECKOUT_DONATION_PCTS, charityById } from '../../sell/charity';
+import { couponOff, listingCoupon, normalizeCode } from '../../pricing/coupons';
 import { getListing, isActive, currentPrice, sellerOf } from '../../sim/market';
 import { ME } from '../../sim/auction';
 import { US_STATES } from '../../bots/locations';
@@ -100,13 +102,17 @@ export default function CheckoutPage() {
   const [useSavedCard, setUseSavedCard] = useState(false);
   const [useBB, setUseBB] = useState(botbucks > 0);
   const [choices, setChoices] = useState<DeliveryChoices>({});
+  const [give, setGive] = useState({ charityId: CHARITIES[0].id, pct: 0 });
+  const [codes, setCodes] = useState<string[]>([]);
+  const [codeIn, setCodeIn] = useState('');
+  const [codeErr, setCodeErr] = useState('');
   const [errors, setErrors] = useState<FormErrors>({});
   const [formError, setFormError] = useState('');
   const [phase, setPhase] = useState<Phase>('form');
   const [procMsg, setProcMsg] = useState('Processing payment…');
   const [procPct, setProcPct] = useState(0);
   const [orderId, setOrderId] = useState('');
-  const [paid, setPaid] = useState({ charge: 0, botbucks: 0 });
+  const [paid, setPaid] = useState({ charge: 0, botbucks: 0, donation: 0 });
   const [askSave, setAskSave] = useState(false);
   const [autofilled, setAutofilled] = useState(false);
   const timers = useRef<number[]>([]);
@@ -117,8 +123,21 @@ export default function CheckoutPage() {
     if (phase === 'success') successRef.current?.focus({ preventScroll: true });
   }, [phase]);
 
-  const totals = computeTotals(lines, useBB, choices);
-  const priced = priceOrder(lines, choices);
+  const totals = computeTotals(lines, useBB, choices, give, codes);
+  const priced = priceOrder(lines, choices, codes);
+  const applyCode = () => {
+    const code = normalizeCode(codeIn);
+    if (!code) return;
+    if (codes.includes(code)) return setCodeErr('That code is already applied.');
+    const hit = lines.some((l) => {
+      const L = getListing(l.listingId);
+      return L && couponOff(L, code) > 0;
+    });
+    if (!hit) return setCodeErr('That code doesn’t match an item in this order. Codes only work on the listing they’re in.');
+    setCodes((c) => [...c, code]);
+    setCodeIn('');
+    setCodeErr('');
+  };
   const after = new Map(priced.lines.map((l) => [l.listingId, l]));
   const brand = useSavedCard && saved ? saved.cardBrand : BRAND_LABEL[cardBrand(cardNumber)];
   const short = totals.charge > wallet + 1e-6;
@@ -220,6 +239,8 @@ export default function CheckoutPage() {
           last4,
           useBB,
           choices,
+          give,
+          codes,
         );
         if (!r.ok) {
           setPhase('form');
@@ -227,7 +248,7 @@ export default function CheckoutPage() {
           return;
         }
         setOrderId(r.orderId!);
-        setPaid({ charge: totals.charge, botbucks: totals.botbucks });
+        setPaid({ charge: totals.charge, botbucks: totals.botbucks, donation: totals.donation });
         setPhase('success');
         window.scrollTo({ top: 0 });
         if (!useSavedCard && !saved && !askedToSave) timers.current.push(window.setTimeout(() => setAskSave(true), 1700));
@@ -258,7 +279,8 @@ export default function CheckoutPage() {
           Payment successful!
         </h1>
         <p className="mt-2 text-fg-2">
-          {money(paid.charge)} was taken from your BotBay balance{paid.botbucks ? ` (plus ${money(paid.botbucks)} in BotBucks)` : ''}. Your seller{lines.length > 1 ? 's have' : ' has'} been notified.
+          {money(paid.charge)} was taken from your BotBay balance{paid.botbucks ? ` (plus ${money(paid.botbucks)} in BotBucks)` : ''}
+          {paid.donation ? `, including your ${money(paid.donation)} donation. Thank you!` : '.'} Your seller{lines.length > 1 ? 's have' : ' has'} been notified.
         </p>
         <button className="btn-primary mt-6" onClick={() => (askSave ? undefined : nav(`/checkout/done/${orderId}`, { replace: true }))} disabled={askSave}>
           View order details
@@ -502,6 +524,13 @@ export default function CheckoutPage() {
                       <div className="text-xs text-fg-3">
                         {l.condition} · Seller: {l.sellerHandle}
                       </div>
+                      {after.get(l.listingId)!.coupon ? (
+                        <div className="mt-1 text-xs font-semibold text-bb-green">
+                          Coupon {after.get(l.listingId)!.coupon!.code}: −{money(after.get(l.listingId)!.coupon!.saved)}
+                        </div>
+                      ) : L && listingCoupon(L) && L.kind !== 'user' ? (
+                        <div className="mt-1 text-xs text-bb-orange">🏷️ This listing has a coupon code in its title. Enter it below to save.</div>
+                      ) : null}
                       {after.get(l.listingId)!.volume && (
                         <div className="mt-1 text-xs font-semibold text-bb-green">
                           Volume discount: {Math.round(after.get(l.listingId)!.volume!.rate * 100)}% off for buying {after.get(l.listingId)!.volume!.with}
@@ -515,7 +544,7 @@ export default function CheckoutPage() {
                       )}
                     </div>
                     <div className="text-right text-sm">
-                      {after.get(l.listingId)!.volume ? (
+                      {after.get(l.listingId)!.volume || after.get(l.listingId)!.coupon ? (
                         <div className="tabular-nums">
                           <s className="text-xs text-fg-3">{money(l.price)}</s> <span className="font-bold text-bb-green">{money(after.get(l.listingId)!.price)}</span>
                         </div>
@@ -549,6 +578,7 @@ export default function CheckoutPage() {
             <h2 className="text-lg font-bold">Order summary</h2>
             <Row label={`Items (${lines.length})`} v={money(totals.subtotal)} />
             {totals.volumeSaved > 0 && <Row label="Volume discount" v={`−${money(totals.volumeSaved)}`} className="text-bb-green" />}
+            {totals.couponSaved > 0 && <Row label="Coupons" v={`−${money(totals.couponSaved)}`} className="text-bb-green" />}
             <Row label="Shipping" v={totals.shipping ? money(totals.shipping) : 'Free'} />
             {totals.speedFees > 0 && <Row label="incl. faster shipping" v={money(totals.speedFees)} className="text-fg-3" />}
             {totals.combinedSaved > 0 && <Row label="Combined shipping saved" v={`−${money(totals.combinedSaved)}`} className="text-bb-green" />}
@@ -569,6 +599,80 @@ export default function CheckoutPage() {
               </div>
             )}
             {totals.botbucks > 0 && <Row label="BotBucks" v={`−${money(totals.botbucks)}`} className="text-bb-green" />}
+            <div className="rounded-xl bg-surface-2 p-3" data-testid="coupon-entry">
+              <label htmlFor="co-code" className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold">
+                <Ticket size={15} className="text-bb-orange" aria-hidden /> Coupon code
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="co-code"
+                  className="input py-1.5 text-sm uppercase"
+                  value={codeIn}
+                  maxLength={12}
+                  onChange={(e) => (setCodeIn(e.target.value), setCodeErr(''))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      applyCode();
+                    }
+                  }}
+                  placeholder="e.g. SAVE5"
+                  aria-describedby={codeErr ? 'co-code-err' : undefined}
+                />
+                <button type="button" className="btn-secondary btn-sm" onClick={applyCode} disabled={!codeIn.trim()}>
+                  Apply
+                </button>
+              </div>
+              {codeErr && (
+                <p id="co-code-err" role="alert" className="mt-1 text-xs text-bb-red">
+                  {codeErr}
+                </p>
+              )}
+              {codes.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {codes.map((c) => (
+                    <span key={c} className="inline-flex items-center gap-1 rounded-full bg-bb-green/12 px-2 py-0.5 text-xs font-semibold text-bb-green">
+                      {c}
+                      <button type="button" aria-label={`Remove code ${c}`} onClick={() => setCodes((x) => x.filter((y) => y !== c))}>
+                        <X size={12} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+            <fieldset className="rounded-xl bg-surface-2 p-3" data-testid="checkout-donation">
+              <legend className="sr-only">Give to charity</legend>
+              <div className="mb-2 flex items-center gap-1.5 text-sm font-semibold">
+                <HandHeart size={15} className="text-pink-600" aria-hidden /> Give to charity <span className="font-normal text-fg-3">(optional)</span>
+              </div>
+              <select className="input mb-2 py-1.5 text-sm" value={give.charityId} onChange={(e) => setGive((g) => ({ ...g, charityId: e.target.value }))} aria-label="Charity" id="co-charity">
+                {CHARITIES.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <div className="flex flex-wrap gap-1" role="group" aria-label="Donation as a share of the order total">
+                {[0, ...CHECKOUT_DONATION_PCTS].map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    className={cx('chip px-2 py-0.5 text-xs', give.pct === p && 'chip-on')}
+                    aria-pressed={give.pct === p}
+                    onClick={() => setGive((g) => ({ ...g, pct: p }))}
+                  >
+                    {p === 0 ? 'None' : `${Math.round(p * 100)}%`}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-2 text-[11px] text-fg-3">
+                {give.pct > 0
+                  ? `${Math.round(give.pct * 100)}% of your ${money(totals.total)} order goes to ${charityById(give.charityId)!.name}, which ${charityById(give.charityId)!.cause}. Donations are final, even if the order is refunded.`
+                  : 'Add a share of your order total as a donation. It’s added on top of what you pay.'}
+              </p>
+            </fieldset>
+            {totals.donation > 0 && <Row label={`Donation (${Math.round(give.pct * 100)}%)`} v={`+${money(totals.donation)}`} className="text-pink-700 dark:text-pink-300" />}
             <div className="flex justify-between border-t border-line pt-3 text-xl font-black">
               <span>Order total</span>
               <span className="tabular-nums">{money(totals.charge)}</span>

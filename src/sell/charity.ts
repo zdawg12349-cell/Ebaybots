@@ -36,6 +36,15 @@ export const CHARITIES: Charity[] = [
 /** Shares of the sale price a seller can give. */
 export const CHARITY_PCTS = [0.1, 0.25, 0.5, 1];
 
+/** What a buyer can add at checkout, as a share of the order total. */
+export const CHECKOUT_DONATION_PCTS = [0.1, 0.15, 0.2, 0.25, 0.5, 0.75, 1];
+
+/** A checkout donation: `pct` of the order total, on top of it. 0 if the choice isn't valid. */
+export function checkoutDonation(orderTotal: number, charityId: string | undefined, pct: number | undefined): number {
+  if (!charityId || !charityById(charityId) || !pct || !CHECKOUT_DONATION_PCTS.includes(pct)) return 0;
+  return round2(Math.max(0, orderTotal) * pct);
+}
+
 export function charityById(id: string): Charity | undefined {
   return CHARITIES.find((c) => c.id === id);
 }

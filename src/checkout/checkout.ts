@@ -8,6 +8,7 @@ import { PICKUP_WINDOW } from '../shipping/delivery';
 import { rollTransit, transitOdds } from '../shipping/transit';
 import { priceOrder, type DeliveryChoices } from './pricing';
 import { useGame, simNow, addLedger, money, notify, gameSalt } from '../store/game';
+import { charityById, checkoutDonation } from '../sell/charity';
 import type { Address, Purchase, Place, SavedCheckout } from '../store/types';
 import { recordSales } from '../store/live';
 import { dropSafetyCopy } from '../lib/persist';
@@ -190,6 +191,8 @@ export interface Totals {
   subtotal: number;
   /** what sellers' volume discounts took off the items */
   volumeSaved: number;
+  /** what coupon codes took off the items */
+  couponSaved: number;
   /** shipping after combined shipping and pickup, faster-shipping upgrades included */
   shipping: number;
   /** what combined shipping took off */
@@ -201,20 +204,30 @@ export interface Totals {
   tax: number;
   botbucks: number;
   total: number;
+  /** an optional donation added at checkout (a share of the order total, on top of it) */
+  donation: number;
   charge: number;
 }
 
-export function computeTotals(lines: CheckoutLine[], useBotBucks: boolean, choices: DeliveryChoices = {}): Totals {
-  const priced = priceOrder(lines, choices);
+/** "Give to charity" at checkout: a share of the order total, added on top. Donations are final. */
+export interface CheckoutDonation {
+  charityId: string;
+  pct: number;
+}
+
+export function computeTotals(lines: CheckoutLine[], useBotBucks: boolean, choices: DeliveryChoices = {}, give?: CheckoutDonation, codes: string[] = []): Totals {
+  const priced = priceOrder(lines, choices, codes);
   const subtotal = round2(lines.reduce((a, l) => a + l.price, 0));
   const items = round2(priced.lines.reduce((a, l) => a + l.price, 0));
   const shipping = round2(priced.lines.reduce((a, l) => a + l.shipping, 0));
   const tax = 0;
   const total = round2(items + shipping + tax);
   const bb = useBotBucks ? Math.min(useGame.getState().botbucks, total) : 0;
+  const donation = checkoutDonation(total, give?.charityId, give?.pct);
   return {
     subtotal,
-    volumeSaved: round2(subtotal - items),
+    volumeSaved: priced.volumeSaved,
+    couponSaved: priced.couponSaved,
     shipping,
     combinedSaved: priced.combinedSaved,
     pickupSaved: priced.pickupSaved,
@@ -222,7 +235,8 @@ export function computeTotals(lines: CheckoutLine[], useBotBucks: boolean, choic
     tax,
     botbucks: round2(bb),
     total,
-    charge: round2(total - bb),
+    donation,
+    charge: round2(total - bb + donation),
   };
 }
 
@@ -244,7 +258,15 @@ function placeOf(seller: ReturnType<typeof sellerOf>): Place {
   return { lat: seller.city.lat, lon: seller.city.lon, label: `${seller.city.name}${seller.city.region ? ', ' + seller.city.region : ''}${seller.city.cc !== 'US' ? ', ' + seller.city.country : ''}` };
 }
 
-export function placeOrder(lines: CheckoutLine[], address: Address, cardLast4: string, useBotBucks: boolean, choices: DeliveryChoices = {}): PlaceResult {
+export function placeOrder(
+  lines: CheckoutLine[],
+  address: Address,
+  cardLast4: string,
+  useBotBucks: boolean,
+  choices: DeliveryChoices = {},
+  give?: CheckoutDonation,
+  codes: string[] = [],
+): PlaceResult {
   const now = simNow();
   const st = useGame.getState();
   if (!lines.length) return { ok: false, error: 'Your order is empty.' };
@@ -258,7 +280,7 @@ export function placeOrder(lines: CheckoutLine[], address: Address, cardLast4: s
     const blocked = locked ? null : buyBlocker(L, now);
     if (blocked) return { ok: false, error: `“${L.title}”: ${blocked}` };
   }
-  const totals = computeTotals(lines, useBotBucks, choices);
+  const totals = computeTotals(lines, useBotBucks, choices, give, codes);
   if (totals.charge > st.wallet + 1e-6) return { ok: false, error: `Insufficient BotBay balance. You need ${money(totals.charge)} but have ${money(st.wallet)}. Sell something first!` };
 
   const geo = locateAddress(address.city, address.region, address.country);
@@ -270,7 +292,7 @@ export function placeOrder(lines: CheckoutLine[], address: Address, cardLast4: s
   const purchases: Purchase[] = [];
   const live: { itemId: number; ev: { t: number; price: number; cond: Purchase['condition']; src: 'me' } }[] = [];
   // items in one package (combined shipping, or one trip to collect) share its plan and tracking number
-  const priced = priceOrder(lines, choices);
+  const priced = priceOrder(lines, choices, codes);
   const packages = new Map<string, ReturnType<typeof planShipment>>();
   const fates = new Map<string, 'lost' | 'damaged' | undefined>();
 
@@ -329,6 +351,7 @@ export function placeOrder(lines: CheckoutLine[], address: Address, cardLast4: s
       shipping: ln.shipping,
       ...(ln.combined && ln.combined.with > 1 ? { combined: { with: ln.combined.with, saved: ln.combined.saved } } : {}),
       ...(ln.volume ? { volume: ln.volume } : {}),
+      ...(ln.coupon ? { coupon: ln.coupon } : {}),
       delivery: ln.delivery,
       ...(ln.speedFee ? { speedFee: ln.speedFee } : {}),
       ...(pickupInfo ? { pickup: pickupInfo } : {}),
@@ -381,10 +404,12 @@ export function placeOrder(lines: CheckoutLine[], address: Address, cardLast4: s
       shipping: totals.shipping,
       ...(totals.combinedSaved ? { combinedSaved: totals.combinedSaved } : {}),
       ...(totals.volumeSaved ? { volumeSaved: totals.volumeSaved } : {}),
+      ...(totals.couponSaved ? { couponSaved: totals.couponSaved } : {}),
       ...(totals.speedFees ? { speedFees: totals.speedFees } : {}),
       tax: totals.tax,
       total: totals.total,
       botbucksUsed: totals.botbucks,
+      ...(totals.donation > 0 && give ? { donation: { charity: give.charityId, pct: give.pct, amount: totals.donation } } : {}),
       address: { ...address },
       cardLast4,
     });
@@ -395,10 +420,11 @@ export function placeOrder(lines: CheckoutLine[], address: Address, cardLast4: s
   });
   addLedger(
     'purchase',
-    -totals.charge,
+    -round2(totals.charge - totals.donation),
     `Order ${orderNumber} (${purchases.length} item${purchases.length > 1 ? 's' : ''})${totals.botbucks ? ` · ${money(totals.botbucks)} BotBucks applied` : ''}`,
     orderId,
   );
+  if (totals.donation > 0 && give) addLedger('donation', -totals.donation, `Donation to ${charityById(give.charityId)!.name} (${Math.round(give.pct * 100)}% of order ${orderNumber})`, orderId);
   recordSales(live);
   if (earned > 0) notify('system', `You earned ${money(earned)} in BotBucks`, 'BotBucks are applied automatically at your next checkout if you choose.', '/my/wallet', { toast: false });
 

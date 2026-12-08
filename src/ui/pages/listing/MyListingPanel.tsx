@@ -1,14 +1,65 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Eye, Heart, HandCoins, Megaphone, PencilLine, XCircle, Send, RotateCw } from 'lucide-react';
+import { Eye, Heart, HandCoins, Megaphone, PencilLine, XCircle, Send, RotateCw, Bot as BotIcon, Ticket } from 'lucide-react';
 import type { UserListing } from '../../../sim/types';
 import { auctionFor } from '../../../sim/market';
 import { endListing, revisePrice, sendOfferToWatchers, stopAutoRelist } from '../../../sell/sell';
 import { activePromo } from '../../../sell/promote';
+import { offerThresholds, setListingAutoOffers } from '../../../sell/offerRules';
+import { addCouponToTitle, createCoupon, removeCoupon } from '../../../sell/coupons';
+import { couponVisible, normalizeCode, COUPON_MAX_PCT } from '../../../pricing/coupons';
 import { useGame, toast } from '../../../store/game';
 import { useNow } from '../../../store/clock';
 import { Countdown, Modal, Field } from '../../components/ui';
 import { money, timeLeft } from '../../format';
+
+/** The listing's coupon: make one, put it in the title, or take it off. */
+function CouponBox({ L, onCreate }: { L: UserListing; onCreate: () => void }) {
+  const c = L.coupon && !L.coupon.used ? L.coupon : null;
+  if (!c)
+    return (
+      <button className="btn-ghost btn-sm w-full border border-line" onClick={onCreate}>
+        <Ticket size={14} className="text-bb-orange" /> Make a coupon
+      </button>
+    );
+  const shown = couponVisible(L);
+  return (
+    <div className="rounded-xl bg-bb-orange/10 px-3 py-2 text-xs text-fg-2" data-testid="coupon-box">
+      <div className="flex items-center gap-1.5">
+        <Ticket size={14} className="text-bb-orange" />
+        <strong className="text-fg">
+          Coupon {c.code}: {money(c.off)} off
+        </strong>
+        <span className="ml-auto text-fg-3">paid {money(c.paid ?? c.off)}</span>
+      </div>
+      <p className="mt-1">{shown ? '✓ It’s in your title, so buyers can see it.' : 'Buyers can’t see it yet. Add it to your title.'}</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {!shown && (
+          <button
+            className="btn-primary btn-sm"
+            onClick={() => {
+              const r = addCouponToTitle(L.id);
+              if (!r.ok) return toast(r.error ?? 'Couldn’t add it', undefined, 'error');
+              toast('Added to your title', r.shortened ? 'Your title was shortened a little to fit (80 characters max).' : undefined, 'success');
+            }}
+          >
+            Auto add to title
+          </button>
+        )}
+        <button
+          className="btn-ghost btn-sm border border-line"
+          onClick={() => {
+            const r = removeCoupon(L.id);
+            if (!r.ok) return toast(r.error ?? 'Couldn’t remove it', undefined, 'error');
+            toast('Coupon removed', `${money(c.paid ?? c.off)} came back to your balance.`, 'success');
+          }}
+        >
+          Remove coupon
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function MyListingPanel({ L }: { L: UserListing }) {
   const now = useNow(1000);
@@ -16,6 +67,15 @@ export function MyListingPanel({ L }: { L: UserListing }) {
   const sale = useGame((s) => s.sales.find((x) => x.listingId === L.id));
   const [revise, setRevise] = useState(false);
   const [watchOffer, setWatchOffer] = useState(false);
+  const [autoOpen, setAutoOpen] = useState(false);
+  const [couponOpen, setCouponOpen] = useState(false);
+  const [cCode, setCCode] = useState('');
+  const [cOff, setCOff] = useState(String(Math.max(1, Math.round(L.price * 0.05))));
+  const [cErr, setCErr] = useState('');
+  const [aa, setAa] = useState(L.autoAccept ? String(L.autoAccept) : '');
+  const [ad, setAd] = useState(L.autoDecline ? String(L.autoDecline) : '');
+  useGame((s) => s.settings.offerRules);
+  const rules = offerThresholds(L);
   const [price, setPrice] = useState(String(L.price));
   const [wPrice, setWPrice] = useState(String(Math.floor(L.price * 0.9)));
   const [err, setErr] = useState('');
@@ -88,6 +148,22 @@ export function MyListingPanel({ L }: { L: UserListing }) {
           <RotateCw size={14} /> Relisted automatically — view the new listing
         </Link>
       )}
+      {active && L.format === 'bin' && L.acceptsOffers && (
+        <div className="flex items-start gap-2 rounded-xl bg-surface-2 px-3 py-2 text-xs text-fg-2" data-testid="auto-offers">
+          <BotIcon size={14} className="mt-0.5 shrink-0 text-fg-3" />
+          <span className="flex-1">
+            <strong className="text-fg">Automatic offers:</strong>{' '}
+            {rules.accept || rules.decline
+              ? [rules.accept && `accept ${money(rules.accept)}+`, rules.decline && `decline under ${money(rules.decline)}`].filter(Boolean).join(' · ')
+              : 'off, every offer waits for you'}
+            {(rules.acceptFrom === 'store' || rules.declineFrom === 'store') && ' (store rule)'}.{' '}
+            <button className="link font-semibold" onClick={() => setAutoOpen(true)}>
+              Change
+            </button>
+          </span>
+        </div>
+      )}
+      {active && L.format === 'bin' && <CouponBox L={L} onCreate={() => (setCErr(''), setCouponOpen(true))} />}
       {sale && (
         <Link to={`/sale/${sale.id}`} className="btn-primary w-full">
           Sold for {money(sale.price)} — view order
@@ -122,6 +198,74 @@ export function MyListingPanel({ L }: { L: UserListing }) {
       <Link to="/sh/active" className="link block text-center text-sm font-semibold">
         Manage in Seller Hub
       </Link>
+      <Modal
+        open={couponOpen}
+        onClose={() => setCouponOpen(false)}
+        title="Make a coupon for this listing"
+        size="sm"
+        footer={
+          <button
+            className="btn-primary"
+            onClick={() => {
+              const r = createCoupon(L.id, cCode, Number(cOff));
+              if (!r.ok) return setCErr(r.error ?? 'Invalid');
+              toast('Coupon made', `${normalizeCode(cCode)}: ${money(Number(cOff))} off. Press “Auto add to title” so buyers see it.`, 'success');
+              setCouponOpen(false);
+            }}
+          >
+            Make it for {money(Number(cOff) || 0)}
+          </button>
+        }
+      >
+        <div className="space-y-3">
+          <Field label="Coupon code (name it)" htmlFor="cp-code" hint="3–12 letters or numbers, e.g. SAVE5">
+            <input id="cp-code" className="input uppercase" value={cCode} maxLength={12} onChange={(e) => setCCode(normalizeCode(e.target.value))} placeholder="SAVE5" />
+          </Field>
+          <Field label="Amount off ($)" htmlFor="cp-off" hint={`Up to 30% of your ${money(L.price)} price (${money(Math.floor(L.price * COUPON_MAX_PCT * 100) / 100)})`} error={cErr || undefined}>
+            <input id="cp-off" className="input" inputMode="decimal" value={cOff} onChange={(e) => setCOff(e.target.value)} />
+          </Field>
+          <p className="rounded-xl bg-surface-2 p-3 text-xs text-fg-2">
+            A coupon costs its amount, paid now. When a buyer uses it, that money pays for their discount, so you only pay for it once. If the listing ends without anyone using it, you get the money
+            back. Buyers only see coupons that are in the title.
+          </p>
+        </div>
+      </Modal>
+      <Modal
+        open={autoOpen}
+        onClose={() => setAutoOpen(false)}
+        title="Automatic offers for this listing"
+        size="sm"
+        footer={
+          <button
+            className="btn-primary"
+            onClick={() => {
+              const r = setListingAutoOffers(L.id, Number(aa) || 0, Number(ad) || 0);
+              if (!r.ok) return setErr(r.error ?? 'Invalid');
+              setErr('');
+              toast('Automatic offers saved', undefined, 'success');
+              setAutoOpen(false);
+            }}
+          >
+            Save
+          </button>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-sm text-fg-2">
+            Leave a box empty to use your store-wide rule from{' '}
+            <Link to="/sh/offers" className="link">
+              Seller Hub › Offers
+            </Link>
+            . Your price is {money(L.price)}.
+          </p>
+          <Field label="Auto-accept offers at or above ($)" htmlFor="lp-aa">
+            <input id="lp-aa" className="input" inputMode="decimal" value={aa} onChange={(e) => setAa(e.target.value)} placeholder="Optional" />
+          </Field>
+          <Field label="Auto-decline offers below ($)" htmlFor="lp-ad" error={err || undefined}>
+            <input id="lp-ad" className="input" inputMode="decimal" value={ad} onChange={(e) => setAd(e.target.value)} placeholder="Optional" />
+          </Field>
+        </div>
+      </Modal>
       <Modal
         open={revise}
         onClose={() => setRevise(false)}

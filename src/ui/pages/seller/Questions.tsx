@@ -5,32 +5,82 @@ import { useGame, toast } from '../../../store/game';
 import { useNow } from '../../../store/clock';
 import { answerQuestion } from '../../../sell/sell';
 import { getBot } from '../../../bots/botGen';
-import { getItem, CONDITION_LABEL } from '../../../catalog';
-import type { Question } from '../../../store/types';
+import { getItem, CONDITION_LABEL, CONDITION_RANK } from '../../../catalog';
+import { questionTopic } from '../../../bots/answers';
+import type { Question, QuestionReaction } from '../../../store/types';
 import type { UserListing } from '../../../sim/types';
 import { BotAvatar } from '../../components/Avatar';
 import { EmptyState } from '../../components/ui';
 import { HubHeader } from './SellerHub';
-import { ago, cx } from '../../format';
+import { ago, cx, money } from '../../format';
 
-/** A helpful canned answer drafted from what the listing says. */
+/**
+ * A clear, honest answer drafted from the item as it really is (you inspected it when you
+ * unboxed it). Honest matters: what you say in an answer counts as part of the listing.
+ */
 function suggestAnswer(q: Question, L: UserListing | undefined): string {
   if (!L) return '';
-  const t = q.text.toLowerCase();
   const item = getItem(L.itemId);
-  if (/ship|deliver|how long|fast/.test(t))
-    return `I ship within ${L.handlingMin} minute${L.handlingMin === 1 ? '' : 's'} of payment with tracking${L.shipping === 0 ? ', and shipping is free' : ''}.`;
-  if (/work|function|test/.test(t)) return L.condition === 'PARTS' ? 'No, it’s sold as-is for parts or repair. It does not work.' : 'Yes, fully tested and working.';
-  if (/box|original|packag/.test(t))
-    return L.condition === 'NEW_IN_BOX' ? 'Yes, it’s brand new and factory sealed in the original box.' : 'It doesn’t come with the original retail box, but I pack it carefully.';
-  if (/authentic|real|genuine|fake/.test(t)) return `Yes, it’s a genuine ${item.brand} item.`;
-  if (/return/.test(t))
-    return L.returns === '30d' ? 'Yes, 30-day returns are accepted.' : 'I don’t accept returns for change of mind, but you’re covered by the BotBay Money Back Guarantee if it’s not as described.';
-  if (/lower|offer|best price|deal|discount/.test(t)) return L.acceptsOffers ? 'Feel free to send an offer through the Make Offer button!' : 'The price is firm, sorry.';
-  if (/condition|scratch|wear|flaw/.test(t)) return `It’s in ${CONDITION_LABEL[L.condition].toLowerCase()} condition, as shown in the photos.`;
-  if (/include|come with|missing|cable|charger|accessor/.test(t)) return 'Everything that’s included is shown in the photos.';
-  return 'Thanks for asking! Everything I know about it is in the description and photos.';
+  const truth = L.truth;
+  const cond = CONDITION_LABEL[truth.condition].toLowerCase();
+  const missing = truth.missing.length ? truth.missing.join(', ') : '';
+  switch (questionTopic(q.text)) {
+    case 'lowball':
+    case 'price':
+      return L.acceptsOffers ? 'That’s a bit low for me, but I’m open to offers. Send one with the Make Offer button!' : 'Sorry, the price is firm.';
+    case 'shipping':
+      return `Yes, I ship within ${L.handlingMin} minute${L.handlingMin === 1 ? '' : 's'} of payment, with tracking${L.shipping === 0 ? ', and shipping is free' : ''}.`;
+    case 'combine':
+      return 'Yes, I can combine shipping if you buy more than one item in the same checkout.';
+    case 'available':
+      return 'Yes, it’s still available. Buy it any time!';
+    case 'smoke':
+      return 'Yes, it comes from a clean, smoke-free home.';
+    case 'authentic':
+      return truth.scam === 'knockoff' ? 'No, it’s a replica, not an original. Priced to match.' : `Yes, it’s a genuine ${item.brand} item.`;
+    case 'box':
+      return truth.condition === 'NEW_IN_BOX' ? 'Yes, it’s factory sealed in the original box.' : 'It doesn’t come with the original retail box, but I pack it carefully.';
+    case 'included':
+      return missing ? `It does not include the ${missing}. Everything else shown in the photos is included.` : 'Yes, everything shown in the photos is included.';
+    case 'battery':
+      return truth.broken ? 'The battery doesn’t hold a charge. It’s sold for parts or repair.' : `The battery holds a charge fine for an item in ${cond} condition.`;
+    case 'size':
+      return `It measures about ${item.dims.map((d) => Math.round(d)).join(' × ')} cm.`;
+    case 'works':
+      return truth.broken ? 'No, it doesn’t work. It’s sold as-is for parts or repair.' : 'Yes, I tested it and it works as it should.';
+    case 'condition':
+      return CONDITION_RANK[truth.condition] >= CONDITION_RANK.LIKE_NEW
+        ? `It’s in ${cond} condition with no flaws I can find.`
+        : `It’s in ${cond} condition, so it has some wear from use. Nothing beyond what the photos show.`;
+    case 'history':
+      return 'I don’t have service records, but it’s in the condition described.';
+    default:
+      return 'Thanks for asking! It’s in the condition described, and I ship fast with tracking.';
+  }
 }
+
+const KIND_STYLE: Record<QuestionReaction['kind'], { label: string; cls: string }> = {
+  helpful: { label: 'Helpful answer', cls: 'bg-bb-green/12 text-bb-green' },
+  ok: { label: 'Okay answer', cls: 'bg-bb-teal/12 text-bb-teal' },
+  vague: { label: 'Vague answer', cls: 'bg-bb-orange/12 text-bb-orange' },
+  rude: { label: 'Rude answer', cls: 'bg-bb-red/12 text-bb-red' },
+  confusing: { label: 'Contradicts the listing', cls: 'bg-bb-red/12 text-bb-red' },
+};
+
+const OUTCOME: Record<NonNullable<QuestionReaction['outcome']>, string> = {
+  bought: '🛒 Bought it',
+  offer: '💬 Sent you an offer',
+  watching: '👀 Watching it',
+  bidding: '🔨 Coming to bid',
+  passed: 'Passed',
+  gone: 'Listing was gone',
+};
+
+const TIP: Partial<Record<QuestionReaction['kind'], string>> = {
+  vague: 'Tip: answer exactly what they asked, e.g. “Yes, it comes with the charger.”',
+  rude: 'Rude answers lose the sale, and other shoppers read them too.',
+  confusing: 'Your answer didn’t match the listing. Keep answers honest: what you say counts as part of the listing.',
+};
 
 export default function Questions() {
   const now = useNow(5000);
@@ -42,7 +92,10 @@ export default function Questions() {
   const rows = tab === 'open' ? open : done;
   return (
     <div>
-      <HubHeader title="Buyer questions" sub="Answered questions show publicly on your listing and help bots decide to buy." />
+      <HubHeader
+        title="Buyer questions"
+        sub="Answer clearly and honestly: the bot who asked replies within a minute and decides a few minutes later. Answers show publicly on your listing, and other shoppers read them too."
+      />
       <div className="mb-4 flex gap-1">
         <button className={cx('chip', tab === 'open' && 'chip-on')} onClick={() => setTab('open')} aria-pressed={tab === 'open'}>
           Unanswered {open.length > 0 && <span className="ml-1 opacity-70">{open.length}</span>}
@@ -74,8 +127,9 @@ function QuestionCard({ q, L, now }: { q: Question; L: UserListing | undefined; 
   const send = () => {
     if (!text.trim()) return;
     answerQuestion(q.id, text);
-    toast('Answer posted', 'It now shows on your listing.', 'success');
+    toast('Answer posted', `It now shows on your listing. ${bot?.handle ?? 'The buyer'} will read it in a moment.`, 'success');
   };
+  const re = q.reaction;
   return (
     <li className="card p-4">
       <div className="flex items-start gap-3">
@@ -93,9 +147,42 @@ function QuestionCard({ q, L, now }: { q: Question; L: UserListing | undefined; 
           </div>
           <p className="mt-1 font-medium whitespace-pre-line">“{q.text}”</p>
           {q.answer ? (
-            <p className="mt-2 rounded-xl bg-bb-teal/10 px-3 py-2 text-sm">
-              <span className="font-semibold">Your answer:</span> {q.answer}
-            </p>
+            <div className="mt-2 space-y-2">
+              <p className="rounded-xl bg-bb-teal/10 px-3 py-2 text-sm">
+                <span className="font-semibold">Your answer:</span> {q.answer}
+              </p>
+              {re && (
+                <div className="space-y-1.5 text-sm" data-testid="answer-reaction">
+                  {re.replied ? (
+                    <p className="rounded-xl bg-surface-2 px-3 py-2 whitespace-pre-line">
+                      <span className="font-semibold">{bot?.handle ?? 'Buyer'}:</span> {re.reply}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-fg-3">⏳ {bot?.handle ?? 'The buyer'} is reading your answer…</p>
+                  )}
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className={cx('rounded-full px-2 py-0.5 font-semibold', KIND_STYLE[re.kind].cls)} title={re.why}>
+                      {KIND_STYLE[re.kind].label}
+                    </span>
+                    <span className="text-fg-3">{re.why}</span>
+                    {re.outcome ? (
+                      <span className="rounded-full bg-surface-2 px-2 py-0.5 font-semibold" data-testid="answer-outcome">
+                        {OUTCOME[re.outcome]}
+                        {re.outcome === 'watching' && re.wantsAt !== undefined ? ` (would buy at ${money(re.wantsAt)})` : ''}
+                      </span>
+                    ) : re.replied ? (
+                      <span className="rounded-full bg-surface-2 px-2 py-0.5 font-semibold">🤔 Looking into it</span>
+                    ) : null}
+                    {q.threadId && q.threadId !== 'followed' && (
+                      <Link to={`/my/messages/${q.threadId}`} className="link">
+                        Open chat
+                      </Link>
+                    )}
+                  </div>
+                  {TIP[re.kind] && <p className="text-xs text-fg-3">{TIP[re.kind]}</p>}
+                </div>
+              )}
+            </div>
           ) : (
             <div className="mt-3 space-y-2">
               <textarea

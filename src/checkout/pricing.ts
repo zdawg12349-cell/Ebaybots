@@ -6,9 +6,12 @@ import { combineShipping } from '../shipping/combined';
 import { etaMinutes, freightOnly, pickupBlocker, pickupOf, upgradeFees, type Delivery, type PickupInfo, type Speed } from '../shipping/delivery';
 import { getListing, sellerOf } from '../sim/market';
 import { useGame } from '../store/game';
+import { couponOff, normalizeCode } from '../pricing/coupons';
 
 /*
  * What an order costs, line by line, in this order:
+ *  0. coupon codes the buyer entered: a code from a listing's title takes its amount off that
+ *     listing (Buy It Now at the listed price only, and it doesn't combine with a volume discount);
  *  1. volume discounts: two or more eligible items from a seller who runs one get its % off the
  *     item price (never shipping);
  *  2. local pickup: the seller's items cost nothing to ship;
@@ -30,6 +33,7 @@ export interface PricedLine extends OrderLine {
   /** shipping as listed */
   listShipping: number;
   volume?: { rate: number; saved: number; with: number };
+  coupon?: { code: string; saved: number };
   combined?: { with: number; saved: number };
   delivery: Delivery;
   /** this line's share of its package's faster-shipping fee (already in shipping) */
@@ -67,6 +71,7 @@ export interface PricedOrder {
   combinedGroups: ReturnType<typeof combineShipping>['groups'];
   volumeGroups: { sellerId: string; listingIds: string[]; rate: number; saved: number }[];
   volumeSaved: number;
+  couponSaved: number;
   combinedSaved: number;
   pickupSaved: number;
   speedFees: number;
@@ -78,15 +83,29 @@ function isLocked(listingId: string): boolean {
   return useGame.getState().cart.find((c) => c.listingId === listingId)?.lockedPrice !== undefined;
 }
 
-export function priceOrder(input: OrderLine[], choices: DeliveryChoices = {}): PricedOrder {
+export function priceOrder(input: OrderLine[], choices: DeliveryChoices = {}, codes: string[] = []): PricedOrder {
   const lines: PricedLine[] = input.map((l) => ({ ...l, listPrice: l.price, listShipping: l.shipping, delivery: 'standard', speedFee: 0, pkg: `l:${l.listingId}` }));
   const home = useGame.getState().profile.home;
+
+  // 0. coupon codes: each one only on its own listing, at the listed Buy It Now price
+  let couponSaved = 0;
+  if (codes.length)
+    lines.forEach((l) => {
+      const L = getListing(l.listingId);
+      if (!L || isLocked(L.id) || l.price < L.price - 0.005) return;
+      const hit = codes.map((c) => ({ c: normalizeCode(c), off: couponOff(L, c) })).find((x) => x.off > 0);
+      if (!hit) return;
+      const after = round2(Math.max(0.99, l.price - hit.off));
+      l.coupon = { code: hit.c, saved: round2(l.price - after) };
+      l.price = after;
+      couponSaved = round2(couponSaved + l.coupon.saved);
+    });
 
   // 1. volume discounts: only items bought at their listed Buy It Now price
   const volBy = new Map<string, number[]>();
   lines.forEach((l, i) => {
     const L = getListing(l.listingId);
-    if (!L || !volumeEligible(L) || isLocked(L.id) || l.price < L.price - 0.005) return;
+    if (!L || !volumeEligible(L) || isLocked(L.id) || l.coupon || l.price < L.price - 0.005) return;
     volBy.set(L.sellerId, [...(volBy.get(L.sellerId) ?? []), i]);
   });
   const volumeGroups: PricedOrder['volumeGroups'] = [];
@@ -217,7 +236,7 @@ export function priceOrder(input: OrderLine[], choices: DeliveryChoices = {}): P
     sellers.push({ sellerId, handle: seller.handle, listingIds: idx.map((i) => lines[i].listingId), asListed, options, unavailable, chosen, pickup, pickupSaves });
   }
 
-  return { lines, sellers, combinedGroups: combined.groups, volumeGroups, volumeSaved, combinedSaved: combined.saved, pickupSaved, speedFees };
+  return { lines, sellers, combinedGroups: combined.groups, volumeGroups, volumeSaved, couponSaved, combinedSaved: combined.saved, pickupSaved, speedFees };
 }
 
 function pickupWhy(lines: OrderLine[]): string {

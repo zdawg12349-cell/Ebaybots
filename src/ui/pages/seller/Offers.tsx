@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { HandCoins, Check, X, Repeat, Clock } from 'lucide-react';
+import { HandCoins, Check, X, Repeat, Clock, Bot as BotIcon } from 'lucide-react';
 import { useGame, toast } from '../../../store/game';
 import { useNow } from '../../../store/clock';
 import { acceptBotOffer, declineBotOffer, counterBotOffer } from '../../../sell/sell';
+import { ACCEPT_PCTS, DECLINE_PCTS, setOfferRules } from '../../../sell/offerRules';
 import { getBot } from '../../../bots/botGen';
 import { coverPhoto } from '../../../images/photos';
 import type { BotOffer } from '../../../store/types';
@@ -37,6 +38,7 @@ export default function Offers() {
   return (
     <div>
       <HubHeader title="Offers" sub="Best Offers from bots on your Buy It Now listings. Bots have a secret maximum: counter smart." />
+      <OfferRulesCard />
       <div className="mb-4 flex gap-1">
         <button className={cx('chip', tab === 'open' && 'chip-on')} onClick={() => setTab('open')} aria-pressed={tab === 'open'}>
           Open {open.length > 0 && <span className="ml-1 opacity-70">{open.length}</span>}
@@ -125,6 +127,56 @@ export default function Offers() {
       )}
       {counter && <CounterModal o={counter} onClose={() => setCounter(null)} />}
     </div>
+  );
+}
+
+/** Store-wide automatic answers to offers. */
+function OfferRulesCard() {
+  const rules = useGame((s) => s.settings.offerRules);
+  const accept = rules?.acceptPct ?? 0;
+  const decline = rules?.declinePct ?? 0;
+  const save = (a: number, d: number) => {
+    const r = setOfferRules(a, d);
+    if (!r.ok) return toast(r.error ?? 'Couldn’t save', undefined, 'error');
+    toast('Offer rules saved', a || d ? 'New offers are answered automatically.' : 'Every offer will wait for you.', 'success');
+  };
+  return (
+    <section className="card mb-4 p-4" aria-labelledby="offer-rules-h">
+      <h2 id="offer-rules-h" className="flex items-center gap-2 font-bold">
+        <BotIcon size={17} className="text-bb-teal" /> Automatic offer rules
+      </h2>
+      <p className="mt-1 text-sm text-fg-2">
+        Answer offers on all your listings automatically. A listing’s own auto-accept or auto-decline amount (set when you list it, or on the listing page) wins over these. Offers in between still
+        wait for you.
+      </p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <label className="text-sm">
+          <span className="font-semibold">Auto-accept offers at or above</span>
+          <select
+            className="input mt-1"
+            value={accept}
+            onChange={(e) => save(Number(e.target.value), decline && decline >= Number(e.target.value) && Number(e.target.value) ? 0 : decline)}
+            id="rule-accept"
+          >
+            {ACCEPT_PCTS.map((p) => (
+              <option key={p} value={p}>
+                {p ? `${p}% of my price` : 'Off'}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-sm">
+          <span className="font-semibold">Auto-decline offers below</span>
+          <select className="input mt-1" value={decline} onChange={(e) => save(accept, Number(e.target.value))} id="rule-decline">
+            {DECLINE_PCTS.map((p) => (
+              <option key={p} value={p} disabled={!!p && !!accept && p >= accept}>
+                {p ? `${p}% of my price` : 'Off'}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+    </section>
   );
 }
 

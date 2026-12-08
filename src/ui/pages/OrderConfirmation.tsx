@@ -10,6 +10,7 @@ import { SuccessCheck } from '../components/Confetti';
 import { EmptyState, AuthBadge } from '../components/ui';
 import { purchaseCover } from '../purchasePhoto';
 import { STATUS_LABEL, liveStatus } from '../../shipping/shipping';
+import { charityById } from '../../sell/charity';
 import { DELIVERY_LABEL } from '../../shipping/delivery';
 import { useTitle } from '../hooks';
 import { money, dateTime, maskEmail, timeLeft } from '../format';
@@ -62,6 +63,7 @@ export default function OrderConfirmation() {
                   {p.shipping ? ` + ${money(p.shipping)} shipping` : ' · Free shipping'}
                   {p.combined && ` (combined: saved ${money(p.combined.saved)})`}
                   {p.volume && ` · volume discount ${Math.round(p.volume.rate * 100)}% (saved ${money(p.volume.saved)})`}
+                  {p.coupon && ` · coupon ${p.coupon.code} (saved ${money(p.coupon.saved)})`}
                   {p.delivery && p.delivery !== 'standard' && ` · ${DELIVERY_LABEL[p.delivery]}`}
                   {p.pickup && ` · ${p.pickup.place}, ${p.pickup.km} km`}
                 </div>
@@ -106,6 +108,12 @@ export default function OrderConfirmation() {
             <span className="text-fg-2">Subtotal</span>
             <span>{money(order.subtotal)}</span>
           </div>
+          {!!order.couponSaved && (
+            <div className="flex justify-between text-bb-green">
+              <span>Coupons</span>
+              <span>−{money(order.couponSaved)}</span>
+            </div>
+          )}
           {!!order.volumeSaved && (
             <div className="flex justify-between text-bb-green">
               <span>Volume discount</span>
@@ -134,9 +142,15 @@ export default function OrderConfirmation() {
               <span>−{money(order.botbucksUsed)}</span>
             </div>
           )}
+          {order.donation && (
+            <div className="flex justify-between text-pink-700 dark:text-pink-300" data-testid="order-donation">
+              <span>Donation to {charityById(order.donation.charity)?.name ?? 'charity'}</span>
+              <span>+{money(order.donation.amount)}</span>
+            </div>
+          )}
           <div className="flex justify-between border-t border-line pt-1 font-bold">
             <span>Total</span>
-            <span>{money(order.total - order.botbucksUsed)}</span>
+            <span>{money(order.total - order.botbucksUsed + (order.donation?.amount ?? 0))}</span>
           </div>
         </div>
       </section>

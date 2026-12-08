@@ -292,6 +292,7 @@ export default function SaleDetail() {
             <h2 className="mb-3 font-bold">Earnings</h2>
             <dl className="space-y-1 text-sm">
               <Row k="Item price" v={money(sale.price)} />
+              {sale.coupon && <Row k={`Buyer used your coupon ${sale.coupon.code} (paid from the coupon money)`} v={`−${money(sale.coupon.off)}`} muted />}
               <Row k="Shipping charged" v={money(sale.shipping)} />
               <Row k="Buyer paid" v={money(sale.price + sale.shipping)} strong />
               <Row k="Final value fee (13%)" v={`−${money(sale.fvf)}`} muted />
