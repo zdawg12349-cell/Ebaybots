@@ -782,6 +782,27 @@ describe('your own store', () => {
 
 /* ───────────────────────── running low on money ───────────────────────── */
 
+describe('auto-ship keeps your standing (needed for a store)', () => {
+  it('a sale made during a time skip ships at the moment the bot paid, so it is never late', () => {
+    useGame.setState((s) => {
+      s.settings.autoShip = true;
+    });
+    const late0 = useGame.getState().stats.lateShipments;
+    const L = myListing();
+    const paidAt = simNow() - 40 * MIN; // well past its ship-by time by now
+    const sid = createSale(L.id, getBots()[31].id, L.price, 'bin', paidAt)!;
+    const sale = useGame.getState().sales.find((s) => s.id === sid)!;
+    expect(sale.status).toBe('shipped');
+    expect(sale.shippedAt).toBe(paidAt);
+    expect(sale.shippedAt!).toBeLessThanOrEqual(sale.shipBy);
+    expect(sale.late).toBeFalsy();
+    expect(useGame.getState().stats.lateShipments).toBe(late0);
+    useGame.setState((s) => {
+      s.settings.autoShip = false;
+    });
+  });
+});
+
 describe('instant sell: money now, at a price', () => {
   const invNow = (id: string) => useGame.getState().inventory.find((i) => i.id === id)!;
 

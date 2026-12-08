@@ -1,6 +1,6 @@
 import { Link, useParams } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
-import { Truck, MapPin, CreditCard, Mail, ShieldCheck } from 'lucide-react';
+import { Truck, MapPin, CreditCard, Mail, ShieldCheck, CalendarClock } from 'lucide-react';
 import { useGame } from '../../store/game';
 import { useNow } from '../../store/clock';
 import { CONDITION_SHORT } from '../../catalog';
@@ -19,6 +19,7 @@ export default function OrderConfirmation() {
   const { orderId = '' } = useParams();
   const order = useGame((s) => s.orders.find((o) => o.id === orderId));
   const purchases = useGame(useShallow((s) => s.purchases.filter((p) => p.orderId === orderId)));
+  const plan = useGame((s) => (order?.payPlan ? (s.payPlans ?? []).find((p) => p.id === order.payPlan) : undefined));
   const now = useNow(1000);
   useTitle(order ? `Order ${order.number} confirmed` : 'Order not found');
   if (!order)
@@ -152,6 +153,17 @@ export default function OrderConfirmation() {
             <span>Total</span>
             <span>{money(order.total - order.botbucksUsed + (order.donation?.amount ?? 0))}</span>
           </div>
+          {plan && (
+            <div className="mt-2 flex items-start gap-1.5 rounded-lg bg-surface-2 p-2 text-xs text-fg-2" data-testid="order-pay4">
+              <CalendarClock size={13} className="mt-0.5 shrink-0 text-bb-violet" />
+              <span>
+                Pay in 4: {money(plan.installments[0].amount)} paid today, then 3 payments of {money(plan.installments[1].amount)}, one an hour, from your balance.{' '}
+                <Link to="/my/wallet" className="link">
+                  See your plan
+                </Link>
+              </span>
+            </div>
+          )}
         </div>
       </section>
 

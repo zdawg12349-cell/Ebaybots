@@ -503,8 +503,12 @@ export function insuranceFor(saleId: string): number {
   return sale ? insurancePremium(sale.price + sale.shipping, saleTransitOdds(saleId)) : 0;
 }
 
-export function shipSale(saleId: string, opts: { insure?: boolean } = {}): { ok: boolean; error?: string } {
-  const now = simNow();
+/**
+ * Buy the label and hand the parcel over. `at` is when it ships: auto-ship ships the moment the bot
+ * paid, even if that was during a time skip or while you were away (never later than now).
+ */
+export function shipSale(saleId: string, opts: { insure?: boolean; at?: number } = {}): { ok: boolean; error?: string } {
+  const now = Math.min(simNow(), opts.at ?? Infinity);
   const st = useGame.getState();
   const sale = st.sales.find((x) => x.id === saleId);
   if (!sale || sale.status !== 'awaiting_shipment') return { ok: false, error: 'This order can’t be shipped.' };

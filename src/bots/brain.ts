@@ -249,7 +249,8 @@ export function createSale(listingId: string, buyerId: string, price: number, vi
   maybeFollow(buyer.id, saleId);
   recordSales([{ itemId: L.itemId, ev: { t, price: sale.price, cond: L.condition, src: 'me' } }]);
   notify('sold', `💰 You sold it! ${money(price)}`, `${L.title} sold to ${buyer.handle}. Ship it within ${L.handlingMin + 6} minutes.`, `/sale/${saleId}`);
-  if (useGame.getState().settings.autoShip) shipSale(saleId);
+  // auto-ship: the label is bought the moment the bot pays (at the sale's own time, even in a time skip)
+  if (useGame.getState().settings.autoShip) shipSale(saleId, { at: t });
   else buyerPaidMessage(buyerId, L.title, hashStr(saleId));
   return saleId;
 }

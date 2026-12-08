@@ -3,7 +3,7 @@ import { ARTICLES, ARTICLE_BY_ID, GROUPS, POPULAR, blockText, searchHelp } from 
 
 // routes the app actually serves (see App.tsx, MyBotBay tabs and Seller Hub tabs)
 const MY_TABS = ['summary', 'recent', 'bids', 'watchlist', 'purchases', 'inventory', 'saved', 'returns', 'messages', 'notifications', 'feedback', 'wallet', 'stats', 'settings'];
-const SH_TABS = ['overview', 'orders', 'active', 'unsold', 'drafts', 'offers', 'questions', 'performance', 'research', 'marketing'];
+const SH_TABS = ['overview', 'orders', 'active', 'unsold', 'drafts', 'offers', 'questions', 'performance', 'research', 'marketing', 'store'];
 const STATIC = ['/', '/cart', '/sell', '/sh', '/my', '/deals', '/auth-center', '/help', '/search', '/sell/bulk'];
 
 function routeExists(path: string): boolean {
@@ -61,5 +61,17 @@ describe('help center content', () => {
     expect(top('I received bricks instead of a phone')).toBe('guarantee');
     expect(top('counteroffer')).toBe('offers');
     expect(searchHelp('xyzzy plugh')).toHaveLength(0);
+  });
+});
+
+describe('help for stores, grading and money', () => {
+  const top = (q: string) => searchHelp(q, 1)[0]?.article.id;
+  it('finds the new articles', () => {
+    expect(top('how do I get a shop')).toBe('stores');
+    expect(top('out of money')).toBe('money');
+    expect(top('pay in 4')).toBe('money');
+    expect(top('instant sell')).toBe('money');
+    expect(top('grading')).toBe('grading');
+    expect(top('coupon code')).toBe('buying');
   });
 });

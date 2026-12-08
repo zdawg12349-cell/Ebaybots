@@ -127,6 +127,12 @@ export const ARTICLES: HelpArticle[] = [
       'multi-buy',
       'charity',
       'donation',
+      'donate',
+      'coupon',
+      'coupon code',
+      'promo code',
+      'price drop',
+      'price cut',
     ],
     sections: [
       {
@@ -216,10 +222,27 @@ export const ARTICLES: HelpArticle[] = [
         ],
       },
       {
+        h: 'Coupon codes in titles',
+        blocks: [
+          {
+            p: 'Some sellers put a code in the title, like **“(Use code SAVE5 for $5 off)”**. Type the code in the **Coupon code** box at checkout and press Apply: it takes that amount off that one listing’s Buy It Now price. A code only works on the listing it’s in, and it doesn’t combine with a volume discount on the same item.',
+          },
+        ],
+      },
+      {
+        h: 'Give to charity at checkout',
+        blocks: [
+          {
+            p: 'Under **Give to charity** at checkout, pick a charity and a share of your order total: 10%, 15%, 20%, 25%, 50%, 75% or 100%. A $100 order with 10% adds a $10 donation on top, so you pay $110. Donations are final: if the order is refunded you get the order back, not the donation. Your [Wallet](/my/wallet) lists every donation. The charities are made up for the game.',
+          },
+        ],
+      },
+      {
         h: 'Keeping track',
         blocks: [
           {
             ul: [
+              '**Price drops:** when a seller cuts the price of something on your watchlist, you get a “📉 Price drop” alert and the listing shows the old price crossed out. Sellers never cut below about 90% of the going rate.',
               '**Watchlist:** tap the heart on any listing. You’ll be told when a watched auction is ending or a seller sends watchers an offer.',
               '**Saved searches:** save any search with its filters and get notified when new matching listings appear.',
               '**Saved sellers:** follow sellers you like from their profile.',
@@ -858,6 +881,13 @@ export const ARTICLES: HelpArticle[] = [
       'insurance',
       'insure',
       'lost parcel',
+      'questions',
+      'answer',
+      'auto accept',
+      'auto decline',
+      'offer rules',
+      'coupon',
+      'make a coupon',
       'order discount',
       'volume pricing',
       'charity',
@@ -978,11 +1008,50 @@ export const ARTICLES: HelpArticle[] = [
         ],
       },
       {
+        h: 'Answering buyer questions',
+        blocks: [
+          {
+            p: 'Bots ask questions in [Seller Hub › Buyer questions](/sh/questions). After you answer, the bot replies within a minute (“Thanks, I’m looking into it…”) and then decides: buy, make an offer, watch, bid or pass. Your answer is what decides it:',
+          },
+          {
+            ul: [
+              '**Clear and helpful** answers make them keener (more so if you answer quickly), and other shoppers who read the Q&A trust the listing a little more.',
+              '**Name a price** (“I can do $60”) and they’ll offer that, if it’s worth it to them. If your listing doesn’t take offers they’ll wait and buy if you lower the price to it.',
+              '**“Make me an offer”** gets you an offer.',
+              '**Vague** answers (“see photos”) do little. **Rude** ones lose the buyer for good, and answers that contradict the listing make them suspicious.',
+              '**Answers count as part of the listing.** If you say it works, is new or is complete and it isn’t, the buyer can open a “not as described” claim.',
+            ],
+          },
+        ],
+      },
+      {
+        h: 'Automatic offer rules',
+        blocks: [
+          {
+            p: 'In [Seller Hub › Offers](/sh/offers), set store-wide rules: auto-accept offers at or above 80–95% of a listing’s price, and auto-decline anything under 50–75%. On any listing page you can set that listing’s own amounts instead. Offers in between still wait for you.',
+          },
+        ],
+      },
+      {
+        h: 'Coupons for your listings',
+        blocks: [
+          {
+            p: 'On your active Buy It Now listing, press **Make a coupon**, name it (3–12 letters or numbers) and pick an amount (up to 30% of the price). It costs that amount, paid now. Press **Auto add to title** to put “(Use coupon NAME for $X off)” at the end of the title, shortening it if needed: buyers only see coupons that are in the title, and a visible coupon makes them more likely to buy.',
+          },
+          {
+            ul: [
+              'When a buyer uses it, they pay the lower price and your coupon money pays that discount, so you pay for it once.',
+              'If the listing ends, sells another way (an offer or the watchers) or you remove the coupon, the money comes back.',
+            ],
+          },
+        ],
+      },
+      {
         h: 'Away for a while?',
         blocks: [{ p: '**Vacation mode** in [Settings](/my/settings) hides your listings and pauses offers until you’re back.' }],
       },
     ],
-    related: ['fees', 'seller-levels', 'botcheck'],
+    related: ['fees', 'seller-levels', 'stores', 'grading', 'botcheck'],
   },
   {
     id: 'fees',
@@ -990,7 +1059,7 @@ export const ARTICLES: HelpArticle[] = [
     group: 'Selling',
     icon: 'Receipt',
     summary: `Listing is free. When an item sells you pay a ${FVF} final value fee. Promotion packages are optional and paid up front.`,
-    keywords: ['fee', 'fees', 'final value fee', 'fvf', 'commission', 'cost', 'promoted', 'ad rate', 'label', 'postage', 'net', 'payout', 'percent'],
+    keywords: ['fee', 'fees', 'selling fees', 'final value fee', 'fvf', 'commission', 'cost', 'promoted', 'ad rate', 'label', 'postage', 'net', 'payout', 'percent'],
     sections: [
       {
         h: 'What you pay',
@@ -1075,6 +1144,85 @@ export const ARTICLES: HelpArticle[] = [
     related: ['fees', 'selling'],
   },
   {
+    id: 'grading',
+    title: 'Grading collectibles',
+    group: 'Selling',
+    icon: 'Award',
+    summary: 'Send cards, comics, coins, paper money, retro games and action figures to CertiBot Grading for a 1–10 grade. Graded items sell for more, but a low grade can be worth less.',
+    keywords: ['grade', 'grading', 'graded', 'slab', 'gem mint', 'certibot', 'cbg', 'psa', 'card grading', 'coin grading', 'certificate'],
+    sections: [
+      {
+        h: 'How to send something',
+        blocks: [
+          {
+            ol: [
+              'Open [My BotBay › Inventory](/my/inventory) and press **Grade it** on a card, comic, coin, banknote, retro game or action figure (it can’t be listed while it’s at the grader).',
+              'Pick **Standard** (about 30 minutes) or **Express** (about 5 minutes). The fee depends on what the item is worth: $15 under $100, $25 under $500, $50 under $2,000, then 3% of the value. Express costs twice as much plus $10.',
+              'You see the likely grades and what each would be worth before you pay. Fees are never refunded.',
+              'When it’s back you get a notification, and the card shows the grade (like **CBG 9.5 · Mint+**) and a certificate number.',
+            ],
+          },
+        ],
+      },
+      {
+        h: 'What decides the grade',
+        blocks: [
+          {
+            p: 'The item’s true condition, with some luck: a new card usually gets an 8 to 9.5 and only sometimes a 10. Something that doesn’t work can’t grade above 1.5, and something with missing pieces can’t grade above 6. Fakes come back ungraded (“not genuine”).',
+          },
+        ],
+      },
+      {
+        h: 'Is it worth it?',
+        blocks: [
+          {
+            p: 'Buyers pay about 8% more for any graded item, more for a grade above what its condition usually gets, and less for one below; a 10 is the jackpot. On average that roughly covers the fee and the selling fees, so grading pays off on valuable items in great shape and is a gamble on cheap ones. When you sell a graded item, its grade goes in the title and item specifics, and it must be listed in its true condition.',
+          },
+        ],
+      },
+    ],
+    related: ['selling', 'conditions', 'fees'],
+  },
+  {
+    id: 'stores',
+    title: 'Your own store',
+    group: 'Selling',
+    icon: 'Store',
+    summary: 'After 3 delivered sales, open a store for $9.95 a week: your own store page, followers who hear about your new listings, and 5% off final value fees.',
+    keywords: ['store', 'shop', 'storefront', 'store page', 'followers', 'follow', 'subscription', 'featured items', 'get a shop', 'open a store'],
+    sections: [
+      {
+        h: 'How to get a store',
+        blocks: [
+          {
+            ol: [
+              'Sell at least **3 items that reach their buyers** (so you’re no longer a new seller). Ship on time (turn on **Ship automatically** in [Seller Hub › Orders](/sh/orders) and you never ship late), describe items honestly and avoid claims and negative feedback to keep a good standing.',
+              'Have **$9.95** for the first week.',
+              'Go to [Seller Hub › Store](/sh/store), pick a name, write a short “about”, choose a banner colour and press **Open store**.',
+            ],
+          },
+          {
+            p: 'The checklist on that page shows what’s left. The subscription renews every week while you have the money; turn renewal off and the store closes when the paid week ends. If a renewal can’t be paid it just closes (nothing is owed) and you can reopen it any time. While you’re away the paid week doesn’t run down.',
+          },
+        ],
+      },
+      {
+        h: 'What you get',
+        blocks: [
+          {
+            ul: [
+              '**A store page** at /str/your-store-name with your banner, about text, up to 4 featured items, and all your listings with search and categories. Your listings link to it.',
+              '**Followers:** some bots follow your store after buying from you. When you list something new, followers interested in that kind of thing hear about it and come to look within about 20 minutes (up to 6 per listing). They buy only if the price is right for them.',
+              '**5% off the final value fee** on everything you sell while the store is open (it stacks with Top Rated Plus).',
+            ],
+          },
+          { note: 'A store brings buyers to look; it doesn’t raise what they’ll pay. Sell enough and the fee discount covers the subscription.', tone: 'info' },
+        ],
+      },
+    ],
+    related: ['selling', 'seller-levels', 'fees'],
+  },
+  {
     id: 'seller-levels',
     title: 'Seller levels & selling limits',
     group: 'Selling',
@@ -1142,6 +1290,55 @@ export const ARTICLES: HelpArticle[] = [
       },
     ],
     related: ['checkout', 'fees', 'about'],
+  },
+  {
+    id: 'money',
+    title: 'Running low on money',
+    group: 'Account',
+    icon: 'Wallet',
+    summary: 'No free money, but always a way: list your items, use Instant Sell for cash now, or split a purchase with Pay in 4.',
+    keywords: ['money', 'broke', 'no money', 'out of money', 'low balance', 'insufficient', 'instant sell', 'sell now', 'cash', 'pay in 4', 'pay later', 'installments', 'late fee', 'credit'],
+    sections: [
+      {
+        h: 'Ways to get money',
+        blocks: [
+          {
+            ul: [
+              '**List your items** for the best price: [Sell](/sell) or list in bulk from your inventory. Pricing a little under the market sells faster.',
+              '**Instant Sell** for money right now (below).',
+              '**Accept or counter offers** waiting in [Seller Hub › Offers](/sh/offers).',
+              '**Pay in 4** at checkout to spread a purchase out (below).',
+            ],
+          },
+          { p: 'Your [Wallet](/my/wallet) shows all of these with your numbers, and checkout links there when your balance is short.' },
+        ],
+      },
+      {
+        h: 'Instant Sell',
+        blocks: [
+          {
+            p: 'In [Inventory](/my/inventory), press **Instant** on an item to sell it to BotBay on the spot: no listing, no waiting, the money is in your balance at once. The price is 35–50% of what the item is worth (more for things that sell fast; half that if it doesn’t work). That’s below what anything sells for on BotBay, even on sale, so it’s the fast way, not the best price. Fakes, empty boxes and listed items aren’t accepted.',
+          },
+        ],
+      },
+      {
+        h: 'Pay in 4',
+        blocks: [
+          {
+            p: 'At checkout choose **Pay in 4, no interest**: pay a quarter today and the rest in 3 equal payments, one every 60 minutes, taken from your balance automatically. You can pay early from your Wallet.',
+          },
+          {
+            ul: [
+              'Orders of $20 or more, up to your limit. Your limit starts at $75 and grows with your sales and on-time payments (up to $1,500); late payments shrink it.',
+              'Miss a payment and it’s late: a late fee is added (at most $5, never more than a quarter of the payment), the money is taken as soon as you have it (sale money pays it first), and you can’t buy anything until it’s paid.',
+              'If you return an item, the refund first cancels what you still owe on it; only what you actually paid comes back.',
+              'Time you spend away doesn’t count: due dates wait for you.',
+            ],
+          },
+        ],
+      },
+    ],
+    related: ['account', 'checkout', 'selling'],
   },
   {
     id: 'privacy',
@@ -1363,6 +1560,16 @@ export const POPULAR: { q: string; id: string; a: string }[] = [
     q: 'Why can’t I list more items?',
     id: 'seller-levels',
     a: `New sellers can have ${SELLING_LIMITS.new.items} listings (worth up to ${money(SELLING_LIMITS.new.amount, { cents: false })}) active at once. Complete sales, ship on time and avoid claims to raise your limits, up to ${SELLING_LIMITS.top.items} listings as a Top Rated seller.`,
+  },
+  {
+    q: 'I’m out of money. What can I do?',
+    id: 'money',
+    a: 'List items from your inventory, use Instant Sell for money right now (at 35–50% of value), accept offers waiting for you, or split a purchase with Pay in 4 at checkout. There’s no free money, but there’s always a way.',
+  },
+  {
+    q: 'How do I get my own store?',
+    id: 'stores',
+    a: 'Sell 3 items that reach their buyers while keeping a good seller standing, then open one in Seller Hub › Store for $9.95 a week. You get a store page, followers who hear about your new listings, and 5% off final value fees.',
   },
   {
     q: 'Does BotBay collect my data?',

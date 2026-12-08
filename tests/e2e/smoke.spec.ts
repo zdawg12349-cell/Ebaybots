@@ -52,8 +52,12 @@ test.describe('every page renders', () => {
     ['/sh/offers', 'Offers'],
     ['/sh/drafts', 'Drafts'],
     ['/sh/questions', 'Buyer questions'],
+    ['/sh/store', 'Store'],
     ['/help', 'How can we help?'],
     ['/help/returns', 'Returns & refunds'],
+    ['/help/stores', 'Your own store'],
+    ['/help/grading', 'Grading collectibles'],
+    ['/help/money', 'Running low on money'],
     ['/auth-center', 'The Authentication Center'],
   ];
 

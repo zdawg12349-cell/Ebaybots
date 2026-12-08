@@ -25,7 +25,7 @@ async function visit(page: Page, path: string) {
 }
 
 const MY_TABS = ['summary', 'recent', 'bids', 'watchlist', 'purchases', 'inventory', 'saved', 'returns', 'messages', 'notifications', 'feedback', 'wallet', 'stats', 'settings'];
-const SH_TABS = ['overview', 'orders', 'active', 'unsold', 'drafts', 'offers', 'questions', 'performance', 'research', 'marketing'];
+const SH_TABS = ['overview', 'orders', 'active', 'unsold', 'drafts', 'offers', 'questions', 'performance', 'research', 'marketing', 'store'];
 const PAGES = [
   '/',
   '/search?q=headphones',
@@ -37,6 +37,8 @@ const PAGES = [
   '/sell/bulk',
   '/help',
   '/help/conditions',
+  '/help/money',
+  '/str/no-such-store',
   '/auth-center',
   '/this-page-does-not-exist',
   ...MY_TABS.map((t) => `/my/${t}`),

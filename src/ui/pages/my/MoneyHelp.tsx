@@ -1,17 +1,21 @@
 import { Link } from 'react-router-dom';
+import { useShallow } from 'zustand/react/shallow';
 import { CalendarClock, Zap, Tag, HandCoins, LifeBuoy, AlertTriangle } from 'lucide-react';
 import { useGame, toast } from '../../../store/game';
 import { useNow } from '../../../store/clock';
 import { PAY4_CAP, payLaterAvailable, payLaterLimit, payLaterOverdue, payLaterOwed, payNext, payOff } from '../../../checkout/payLater';
 import { instantTotal } from '../../../sell/instantSell';
 import { listableBlocker } from '../../../sell/sell';
+import type { PayPlan } from '../../../store/types';
 import { money, cx, timeLeft } from '../../format';
+
+const NO_PLANS: PayPlan[] = [];
 
 /** "Low on money?": the honest ways to get money, without anything free. */
 export function MoneyHelp() {
   const wallet = useGame((s) => s.wallet);
   useGame((s) => s.inventory); // re-render when inventory changes
-  const offers = useGame((s) => s.botOffers.filter((o) => o.status === 'pending' && s.listings.some((l) => l.id === o.listingId && l.status === 'active')));
+  const offers = useGame(useShallow((s) => s.botOffers.filter((o) => o.status === 'pending' && s.listings.some((l) => l.id === o.listingId && l.status === 'active'))));
   const stock = useGame((s) => s.inventory.filter((i) => !i.soldAt && !listableBlocker(i.id)).length);
   const inst = instantTotal();
   const avail = payLaterAvailable();
@@ -82,7 +86,7 @@ export function MoneyHelp() {
 
 /** The player's Pay in 4 plans, with "pay early" buttons. */
 export function PayPlans() {
-  const plans = useGame((s) => s.payPlans ?? []);
+  const plans = useGame((s) => s.payPlans) ?? NO_PLANS;
   const wallet = useGame((s) => s.wallet);
   const now = useNow(15000);
   const open = plans.filter((p) => p.status !== 'paid');
