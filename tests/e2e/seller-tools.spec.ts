@@ -69,7 +69,7 @@ test.describe('Combined shipping', () => {
     await expect(page.getByText(/2 items ship together in one package/)).toBeVisible();
     const row = page.getByText('Combined shipping saved').locator('..');
     expect(dollars((await row.textContent())!)).toBeCloseTo(saved, 2);
-    const total = dollars((await page.getByText('Order total').locator('..').textContent())!);
+    const total = dollars((await page.getByText('Order total', { exact: true }).locator('..').textContent())!);
     const before = dollars((await page.getByTitle('Wallet balance (simulated)').textContent())!);
     await payWithTestData(page);
     await expect(page.getByText('Combined shipping saved')).toBeVisible();

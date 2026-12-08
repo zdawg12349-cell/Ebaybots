@@ -37,7 +37,7 @@ test.describe('Local pickup', () => {
     await pick.check();
     await expect(page.getByText('Local pickup · free')).toBeVisible();
     await expect(page.getByText('Shipping', { exact: true }).locator('..')).toContainText('Free');
-    const total = dollars((await page.getByText('Order total').locator('..').textContent())!);
+    const total = dollars((await page.getByText('Order total', { exact: true }).locator('..').textContent())!);
     const before = await wallet(page);
     await payWithTestData(page);
     await expect.poll(async () => wallet(page)).toBeCloseTo(before - total, 1);
@@ -86,13 +86,13 @@ test.describe('Faster shipping', () => {
       if (found) break;
     }
     expect(found).toBe(true);
-    const before = dollars((await page.getByText('Order total').locator('..').textContent())!);
+    const before = dollars((await page.getByText('Order total', { exact: true }).locator('..').textContent())!);
     await exp.check();
     const feeRow = page.getByText('incl. faster shipping').locator('..');
     await expect(feeRow).toBeVisible();
     const fee = dollars((await feeRow.textContent())!);
     expect(fee).toBeGreaterThan(0);
-    const after = dollars((await page.getByText('Order total').locator('..').textContent())!);
+    const after = dollars((await page.getByText('Order total', { exact: true }).locator('..').textContent())!);
     expect(after).toBeCloseTo(before + fee, 2);
     await payWithTestData(page);
     await page
