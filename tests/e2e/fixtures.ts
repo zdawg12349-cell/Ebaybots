@@ -219,7 +219,7 @@ export async function unboxToInspection(page: Page): Promise<string[]> {
     await expect(cta.or(inspect)).toBeVisible({ timeout: 30_000 });
     if (await inspect.isVisible()) break;
     const label = ((await cta.textContent()) ?? '').trim();
-    await cta.click().catch(() => {}); // the button can disappear as the step starts
+    await cta.click({ timeout: 5_000 }).catch(() => {}); // the button can disappear as the step starts
     steps.push(label);
     await page.waitForTimeout(300);
   }

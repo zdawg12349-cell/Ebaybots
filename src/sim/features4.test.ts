@@ -670,6 +670,8 @@ describe('your own store', () => {
       });
       s.stats.lateShipments = 0;
       s.stats.claimsAgainstMe = 0;
+      // a clean record: earlier tests (a lie in an answer, a claim) can leave a negative review
+      s.feedback = s.feedback.filter((f) => !(f.to === 'me' && f.role === 'seller' && f.rating === 'negative'));
     });
 
   it('needs 3 delivered sales and good standing, then costs $9.95 a week', () => {
